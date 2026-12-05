@@ -95,7 +95,20 @@ jobs:
         run: |
           SDK_VERSION=$(node -e "const fs=require('fs');const s=fs.readFileSync('android/variables.gradle','utf8');const m=s.match(/compileSdk(?:Version)?\s*=\s*(\d+)/);process.stdout.write(m?m[1]:'36')")
           echo "Using Android SDK platform $SDK_VERSION"
-          "$SDKMANAGER" --install "platforms;android-$SDK_VERSION" "platform-tools" >/dev/null
+          # Newer SDKs are published with a minor suffix (37.0, 37.1, ...) so try each spelling.
+          PLATFORM_INSTALLED=""
+          for CANDIDATE in "$SDK_VERSION.0" "$SDK_VERSION.1" "$SDK_VERSION.2" "$SDK_VERSION"; do
+            if "$SDKMANAGER" --install "platforms;android-$CANDIDATE" >/dev/null 2>&1; then
+              echo "Installed platforms;android-$CANDIDATE"
+              PLATFORM_INSTALLED="$CANDIDATE"
+              break
+            fi
+            echo "platforms;android-$CANDIDATE unavailable"
+          done
+          if [ -z "$PLATFORM_INSTALLED" ]; then
+            echo "No Android platform $SDK_VERSION available; relying on Gradle's SDK auto-download"
+          fi
+          "$SDKMANAGER" --install "platform-tools" >/dev/null || true
           "$SDKMANAGER" --install "build-tools;$SDK_VERSION.0.0" >/dev/null || echo "build-tools $SDK_VERSION.0.0 unavailable; Gradle will use its default"
 
       - name: Build debug APK
