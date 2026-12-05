@@ -7,7 +7,7 @@
   "main": "electron/main.cjs",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "scripts": {
     "dev": "tsx server.ts",

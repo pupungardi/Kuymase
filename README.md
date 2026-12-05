@@ -113,7 +113,7 @@ reader session; admin sign-in requires the API.
 
 ### Building the desktop app locally
 
-Requirements: Node.js 22+, Rust (stable) and the platform webview
+Requirements: Node.js 24+, Rust (stable) and the platform webview
 (WebView2 on Windows, WebKitGTK on Linux, built-in WebKit on macOS).
 
 ```bash
