@@ -40,6 +40,12 @@ likes, claps, follows, payments and settings are scoped to the signed-in user.
 Admin writes are authorized by `public.is_admin()`, which reads
 `profiles.account_type = 'admin'`.
 
+`npx @insforge/cli diagnose advisor` reports 0 critical and 0 warning findings.
+The intentional `SECURITY DEFINER` helpers (`is_admin`, `can_publish`,
+`ensure_profile`, `increment_article_view`, `get_public_payment_config`) and the
+public read policy on `categories` are recorded as accepted risks with InsForge
+advisor suppressions.
+
 Helper RPCs:
 
 - `ensure_profile()` creates and returns the caller's profile if the auth trigger
