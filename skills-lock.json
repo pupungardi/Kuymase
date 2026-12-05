@@ -1,0 +1,33 @@
+{
+  "skills": {
+    "insforge": {
+      "commit": "83cc02fb576c2936253aea4b85fe597dda49ea63",
+      "computedHash": "27dd11c6923573d9e198799f57fba1b6105e5b06d9f1b04b58eacd6d57f90a5c",
+      "skillPath": "skills/insforge/SKILL.md",
+      "source": "InsForge/insforge-skills",
+      "sourceType": "github"
+    },
+    "insforge-cli": {
+      "commit": "83cc02fb576c2936253aea4b85fe597dda49ea63",
+      "computedHash": "4b5f032df50c70981c2cfde9c400deb4460957bbc0f2cd072684d931fa36236f",
+      "skillPath": "skills/insforge-cli/SKILL.md",
+      "source": "InsForge/insforge-skills",
+      "sourceType": "github"
+    },
+    "insforge-debug": {
+      "commit": "83cc02fb576c2936253aea4b85fe597dda49ea63",
+      "computedHash": "8df13b75501181d3dac551fdc3bf994c9fb5bd92722dc2896e1e1d8574660ec2",
+      "skillPath": "skills/insforge-debug/SKILL.md",
+      "source": "InsForge/insforge-skills",
+      "sourceType": "github"
+    },
+    "insforge-integrations": {
+      "commit": "83cc02fb576c2936253aea4b85fe597dda49ea63",
+      "computedHash": "0236c7c5713bf999f2e9c95c7f1d655faa632c42dc1a295410e456d3f7963a35",
+      "skillPath": "skills/insforge-integrations/SKILL.md",
+      "source": "InsForge/insforge-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
