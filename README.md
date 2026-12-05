@@ -72,6 +72,9 @@ Pushing a tag such as `v1.0.0` also publishes all binaries to a GitHub Release.
 
 ### Installing unsigned builds
 
+See [`INSTALL.md`](INSTALL.md) for the step-by-step Indonesian install guide.
+Short version:
+
 - **Android**: install the APK directly (enable "install unknown apps"). The
   debug APK is signed with the Android debug key; the unsigned release APK/AAB
   must be signed before distribution.
@@ -79,7 +82,8 @@ Pushing a tag such as `v1.0.0` also publishes all binaries to a GitHub Release.
   certificate (for example with Sideloadly, AltStore or Xcode) before it can
   be installed on a device.
 - **Windows**: the Tauri installer and portable EXE are unsigned unless you add
-  code signing, so SmartScreen will show a warning.
+  code signing, so SmartScreen will show a warning. Click **More info → Run
+  anyway**.
 - **macOS**: the app is unsigned unless you add code signing, so Gatekeeper
   will block it. Right-click → **Open**, or run
   `xattr -dr com.apple.quarantine /Applications/KuyMase.app`.
