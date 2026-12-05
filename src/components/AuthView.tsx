@@ -24,6 +24,12 @@ interface FormErrors {
   terms?: string;
 }
 
+interface AdminLoginResponse {
+  authenticated?: boolean;
+  accountType?: string;
+  profile?: Partial<UserProfile>;
+}
+
 interface AuthViewProps {
   initialMode?: 'login' | 'register';
 }
@@ -86,10 +92,11 @@ const AUTH_COPY = {
     errorTermsRequired: 'Setujui Syarat dan Ketentuan untuk melanjutkan.',
     errorLogin:
       'Tidak dapat memproses data masuk. Periksa kembali email dan kata sandi Anda.',
+    errorAdminCredentials: 'Email atau kata sandi admin tidak valid.',
     loginSuccess: 'Berhasil masuk. Selamat datang kembali!',
     registerSuccess: 'Akun berhasil dibuat. Selamat bergabung!',
     localAccountNote:
-      'Sesi disimpan secara lokal di perangkat ini. Tidak ada server autentikasi yang terhubung.',
+      'Sesi disimpan lokal di perangkat ini. Kredensial admin diverifikasi oleh server; akun pembaca tetap lokal.',
   },
   en: {
     back: 'Back',
@@ -147,10 +154,11 @@ const AUTH_COPY = {
     errorPasswordMismatch: 'Passwords do not match.',
     errorTermsRequired: 'Please accept the Terms and Conditions to continue.',
     errorLogin: 'Unable to process sign in. Please check your email and password.',
+    errorAdminCredentials: 'Invalid admin email or password.',
     loginSuccess: 'Signed in successfully. Welcome back!',
     registerSuccess: 'Account created successfully. Welcome aboard!',
     localAccountNote:
-      'This session is stored locally on this device. No authentication server is connected.',
+      'Session data is stored locally on this device. Admin credentials are verified by the server; reader accounts remain local.',
   },
 } as const;
 
@@ -267,7 +275,20 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login' }) => 
     navigateToFeed();
   };
 
-  const handleLoginSubmit = (event: React.FormEvent) => {
+  const applyAdminIdentity = (adminProfile: Partial<UserProfile>) => {
+    updateUserProfile({
+      ...adminProfile,
+      email: adminProfile.email || email.trim(),
+      accountType: 'admin',
+      role: adminProfile.role || 'Super Administrator',
+      isVerified: true,
+      subscription: undefined,
+    });
+    showToast(t.loginSuccess, 'success');
+    navigateToFeed();
+  };
+
+  const handleLoginSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     const nextErrors: FormErrors = {};
 
@@ -287,10 +308,42 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login' }) => 
 
     setErrors({});
     setIsSubmitting(true);
-    window.setTimeout(() => {
-      setIsSubmitting(false);
-      applyIdentityToProfile('signed-in');
-    }, 280);
+
+    try {
+      const response = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim(), password }),
+      });
+
+      if (response.status === 401) {
+        setErrors({ password: t.errorAdminCredentials });
+        setIsSubmitting(false);
+        return;
+      }
+
+      if (response.ok) {
+        const data: AdminLoginResponse = await response
+          .json()
+          .catch(() => ({}));
+
+        if (
+          data.authenticated &&
+          data.accountType === 'admin' &&
+          data.profile
+        ) {
+          applyAdminIdentity(data.profile);
+          setIsSubmitting(false);
+          return;
+        }
+      }
+    } catch {
+      // The API is unavailable (for example on a static-only host). Keep the
+      // existing local sign-in behaviour, which can never grant admin access.
+    }
+
+    applyIdentityToProfile('signed-in');
+    setIsSubmitting(false);
   };
 
   const handleRegisterSubmit = (event: React.FormEvent) => {

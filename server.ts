@@ -1,6 +1,7 @@
 import express from "express";
 import path from "path";
 import fs from "fs";
+import { scryptSync, timingSafeEqual } from "crypto";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
@@ -20,6 +21,24 @@ function escapeHtml(str: string): string {
     .replace(/'/g, "&#39;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
+}
+
+function verifyScryptPassword(password: string, stored: string): boolean {
+  const [scheme, salt, hash] = stored.split(":");
+  if (scheme !== "scrypt" || !salt || !hash) {
+    return false;
+  }
+
+  try {
+    const expected = Buffer.from(hash, "hex");
+    if (expected.length === 0) {
+      return false;
+    }
+    const actual = scryptSync(password, salt, expected.length);
+    return timingSafeEqual(expected, actual);
+  } catch {
+    return false;
+  }
 }
 
 function getArticleMetaForRequest(req: express.Request) {
@@ -95,6 +114,53 @@ function getAi(): GoogleGenAI | null {
 // Health check
 app.get("/api/health", (_req, res) => {
   res.json({ status: "ok", timestamp: new Date().toISOString() });
+});
+
+// Admin sign-in. Admin credentials are verified server-side; non-admin
+// accounts continue to use the app's local-only reader session.
+app.post("/api/auth/login", (req, res) => {
+  const email = typeof req.body?.email === "string" ? req.body.email.trim() : "";
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+  const adminEmail = (process.env.ADMIN_EMAIL || "").trim();
+  const adminPasswordHash = (process.env.ADMIN_PASSWORD_HASH || "").trim();
+
+  if (!adminEmail || !adminPasswordHash) {
+    return res.status(503).json({ error: "Admin login is not configured." });
+  }
+
+  if (email.toLowerCase() !== adminEmail.toLowerCase()) {
+    return res.json({ authenticated: false, accountType: "reader" });
+  }
+
+  if (!verifyScryptPassword(password, adminPasswordHash)) {
+    return res.status(401).json({ error: "Invalid admin credentials." });
+  }
+
+  const localPart = adminEmail.split("@")[0] || "admin";
+  const displayName =
+    localPart
+      .replace(/[._-]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .split(" ")
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" ")
+      .slice(0, 50) || "Administrator";
+  const handle =
+    localPart.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 20) || "admin";
+
+  return res.json({
+    authenticated: true,
+    accountType: "admin",
+    profile: {
+      email: adminEmail,
+      name: displayName,
+      handle,
+      role: "Super Administrator",
+      isVerified: true,
+    },
+  });
 });
 
 // AI Writing Assistant Endpoint
