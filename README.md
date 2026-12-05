@@ -62,7 +62,7 @@ push to `main`, on pull requests, and on `v*` tags.
 
 | Platform | Artifact | Files |
 | --- | --- | --- |
-| Android phone/tablet | `kuymase-android` | `KuyMase-android-debug.apk`, `KuyMase-android-release.apk`, `.aab` |
+| Android phone/tablet | `kuymase-android` | `KuyMase-android-debug.apk` (signed, install directly), `KuyMase-android-release-unsigned.apk`, `.aab` |
 | iPhone/iPad | `kuymase-ios` | `KuyMase-ios-unsigned.ipa` (or signed IPA) |
 | Windows | `kuymase-windows` | NSIS installer + portable `.exe` |
 | macOS | `kuymase-macos` | Universal `.dmg` (Intel + Apple Silicon) |

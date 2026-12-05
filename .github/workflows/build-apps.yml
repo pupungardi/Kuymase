@@ -142,7 +142,11 @@ jobs:
         run: |
           mkdir -p out
           cp android/app/build/outputs/apk/debug/app-debug.apk out/KuyMase-android-debug.apk
-          cp android/app/build/outputs/apk/release/app-release*.apk out/KuyMase-android-release.apk
+          if [ -f android/keystore.properties ]; then
+            cp android/app/build/outputs/apk/release/app-release*.apk out/KuyMase-android-release.apk
+          else
+            cp android/app/build/outputs/apk/release/app-release*.apk out/KuyMase-android-release-unsigned.apk
+          fi
           cp android/app/build/outputs/bundle/release/app-release.aab out/KuyMase-android-release.aab
           ls -lh out
 
@@ -440,13 +444,13 @@ jobs:
 
             | Platform | File |
             | --- | --- |
-            | Android (tablet & phone) | `KuyMase-android-debug.apk`, `KuyMase-android-release.apk`, `KuyMase-android-release.aab` |
+            | Android (tablet & phone) | `KuyMase-android-debug.apk` (signed, install directly) · `KuyMase-android-release-unsigned.apk` (sign before installing) · `KuyMase-android-release.aab` (sign for Play Store) |
             | iOS / iPadOS | `KuyMase-ios-unsigned.ipa` (re-sign before installing) or `KuyMase-ios.ipa` when signing secrets are configured |
             | Windows | Tauri NSIS installer and portable `.exe` |
             | macOS | Tauri universal `.dmg` |
             | Linux | Tauri `.AppImage` and `.deb` |
 
-            Unsigned builds are provided when no signing secrets are configured.
+            The debug APK is signed with the standard Android debug key and can be sideloaded. Release APKs/AABs are unsigned unless the signing secrets are configured. Desktop builds are unsigned unless signing secrets are configured.
           files: |
             artifacts/**/*.apk
             artifacts/**/*.aab
