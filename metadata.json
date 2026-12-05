@@ -1,0 +1,6 @@
+{
+  "name": "KuyMase Blog",
+  "description": "A modern blog platform with KuyMase navigation, multi-category exploration, dark mode, rich markdown writing, and responsive bottom bar.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
