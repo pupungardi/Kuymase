@@ -6,3 +6,28 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Packaged desktop artifacts
+release/
+out/
+
+# Tauri
+src-tauri/target/
+src-tauri/gen/
+
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/kuymase-release.keystore
+*.apk
+*.aab
+
+# iOS
+ios/App/Pods/
+ios/App/build/
+ios/App/DerivedData/
+ios/App/App.xcworkspace/xcuserdata/
+ios/App/App.xcodeproj/xcuserdata/
+*.ipa

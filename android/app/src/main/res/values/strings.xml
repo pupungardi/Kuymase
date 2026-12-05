@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">KuyMase</string>
+    <string name="title_activity_main">KuyMase</string>
+    <string name="package_name">com.kuymase.app</string>
+    <string name="custom_url_scheme">com.kuymase.app</string>
+</resources>

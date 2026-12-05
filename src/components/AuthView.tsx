@@ -34,6 +34,14 @@ interface AuthViewProps {
   initialMode?: 'login' | 'register';
 }
 
+// Web builds call the same-origin Express API. Native (Capacitor) and desktop
+// (Electron) bundles set VITE_API_BASE_URL at build time so that server-verified
+// admin sign-in can reach the deployed backend.
+const API_BASE_URL = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '').replace(
+  /\/+$/,
+  ''
+);
+
 const AUTH_COPY = {
   id: {
     back: 'Kembali',
@@ -309,11 +317,15 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login' }) => 
     setErrors({});
     setIsSubmitting(true);
 
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 10000);
+
     try {
-      const response = await fetch('/api/auth/login', {
+      const response = await fetch(`${API_BASE_URL}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim(), password }),
+        signal: controller.signal,
       });
 
       if (response.status === 401) {
@@ -340,6 +352,8 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login' }) => 
     } catch {
       // The API is unavailable (for example on a static-only host). Keep the
       // existing local sign-in behaviour, which can never grant admin access.
+    } finally {
+      window.clearTimeout(timeoutId);
     }
 
     applyIdentityToProfile('signed-in');

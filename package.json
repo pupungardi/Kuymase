@@ -1,18 +1,36 @@
 {
-  "name": "react-example",
+  "name": "kuymase",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
+  "description": "KuyMase — modern publishing platform for web, mobile and desktop.",
+  "author": "KuyMase",
+  "main": "electron/main.cjs",
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
+    "build": "npm run build:web && npm run build:server",
+    "build:web": "vite build",
+    "build:server": "esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
     "start": "node dist/server.cjs",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "clean": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\"",
     "lint": "tsc --noEmit",
+    "assets:generate": "node scripts/generate-app-assets.mjs",
+    "cap:sync": "npm run build:web && cap sync",
+    "android:open": "cap open android",
+    "ios:open": "cap open ios",
+    "desktop": "tauri dev",
+    "desktop:build": "tauri build",
+    "tauri:icon": "tauri icon assets/icon-only.png",
     "hash-admin-password": "node scripts/hash-admin-password.mjs"
   },
   "dependencies": {
+    "@capacitor/android": "^9.1.0",
+    "@capacitor/core": "^9.1.0",
+    "@capacitor/ios": "^9.1.0",
     "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.1.14",
     "@vitejs/plugin-react": "^5.0.4",
@@ -27,6 +45,9 @@
     "vite": "^6.2.3"
   },
   "devDependencies": {
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^9.1.0",
+    "@tauri-apps/cli": "^2.9.0",
     "@types/canvas-confetti": "^1.9.0",
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
