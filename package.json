@@ -6,7 +6,7 @@
   "author": "KuyMase",
   "type": "module",
   "engines": {
-    "node": ">=24"
+    "node": ">=22"
   },
   "scripts": {
     "dev": "tsx server.ts",
