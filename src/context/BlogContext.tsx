@@ -16,11 +16,37 @@ import {
   PaymentTransaction,
   TransactionStatus
 } from '../types';
-import { INITIAL_ARTICLES } from '../data/initialArticles';
 import { shareArticle as shareArticleUtil, getArticleShareUrl } from '../utils/share';
 import { resetDefaultMetadata } from '../utils/meta';
 import { sanitizeContent, sanitizePlainText } from '../utils/security';
 import { DEFAULT_AVATAR } from '../utils/placeholder';
+import {
+  INSFORGE_ENABLED,
+  hasStoredSession,
+  restoreViewerSession,
+  refreshViewerSession,
+  fetchViewerSnapshot,
+  fetchPublishedArticles,
+  fetchPublicPaymentConfig,
+  signOutUser,
+  insertArticleRecord,
+  updateArticleRecord,
+  deleteArticleRecord,
+  incrementArticleView,
+  setArticleLike,
+  setBookmark,
+  recordReadingHistory,
+  insertComment,
+  setCommentLike,
+  setFollowAuthor,
+  updateProfileRecord,
+  savePaymentConfig,
+  insertPaymentTransaction,
+  updatePaymentTransaction,
+  deletePaymentTransaction,
+  activateWriterSubscription,
+  profileRowToUserProfile,
+} from '../lib/insforge';
 
 interface ToastNotification {
   id: string;
@@ -50,6 +76,11 @@ interface BlogContextType {
   toasts: ToastNotification[];
   writerFollowerCount: number;
   writerStoriesCount: number;
+  authReady: boolean;
+  isAuthenticated: boolean;
+  applySessionProfile: (profile: UserProfile) => void;
+  signOut: () => Promise<void>;
+  refreshContent: () => Promise<void>;
   
   currentLang: 'id' | 'en';
   setCurrentLang: (lang: 'id' | 'en') => void;
@@ -330,7 +361,8 @@ const parseRouteFromUrl = (articlesList: Article[]): {
 const BlogContext = createContext<BlogContextType | null>(null);
 
 export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Articles state
+  // Articles state. Published articles are loaded from InsForge; the local
+  // cache is never treated as the source of truth.
   const [articles, setArticles] = useState<Article[]>(() => {
     // Purge legacy storage keys completely
     try {
@@ -359,27 +391,7 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
       keysToPurge.forEach((k) => localStorage.removeItem(k));
     } catch {}
 
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.ARTICLES);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const legacyDummyIds = ['art-1', 'art-2', 'art-3', 'art-4', 'art-5', 'art-6', 'art-7'];
-          // Keep only user-created articles that are not legacy dummy items and not in initial articles
-          const userCreated = parsed.filter(
-            (item: Article) =>
-              item &&
-              item.id &&
-              !legacyDummyIds.includes(item.id) &&
-              !INITIAL_ARTICLES.some((init) => init.id === item.id)
-          );
-          return [...userCreated, ...INITIAL_ARTICLES];
-        }
-      }
-    } catch (e) {
-      console.warn('Failed to load articles from storage', e);
-    }
-    return INITIAL_ARTICLES;
+    return [];
   });
 
   // Calculate initial route synchronously from initial articles
@@ -398,100 +410,17 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [sortBy, setSortBy] = useState<SortOption>('trending');
 
-  // Bookmarks state
-  const [bookmarks, setBookmarks] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.BOOKMARKS);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          const legacyDummyIds = ['art-1', 'art-2', 'art-3', 'art-4', 'art-5', 'art-6', 'art-7'];
-          return parsed.filter((id: string) => !legacyDummyIds.includes(id));
-        }
-      }
-      return [];
-    } catch {
-      return [];
-    }
-  });
-
-  // Liked articles state (Guest reader like persistence)
-  const [likedArticles, setLikedArticles] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.LIKED_ARTICLES);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          const legacyDummyIds = ['art-1', 'art-2', 'art-3', 'art-4', 'art-5', 'art-6', 'art-7'];
-          return parsed.filter((id: string) => !legacyDummyIds.includes(id));
-        }
-      }
-      return [];
-    } catch {
-      return [];
-    }
-  });
-
-  // Reading history
-  const [readingHistory, setReadingHistory] = useState<{ articleId: string; readAt: string }[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.HISTORY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          const legacyDummyIds = ['art-1', 'art-2', 'art-3', 'art-4', 'art-5', 'art-6', 'art-7'];
-          return parsed.filter((h: { articleId: string }) => h && !legacyDummyIds.includes(h.articleId));
-        }
-      }
-      return [];
-    } catch {
-      return [];
-    }
-  });
-
-  // Followed Authors
-  const [followedAuthors, setFollowedAuthors] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.FOLLOWED_AUTHORS);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  // Drafts
-  const [drafts, setDrafts] = useState<Partial<Article>[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.DRAFTS);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const legacyDraftIds = ['draft-initial-1', 'draft-initial-2'];
-          const filtered = parsed.filter((d: Partial<Article>) => d.id && !legacyDraftIds.includes(d.id));
-          if (filtered.length > 0) return filtered;
-        }
-      }
-      return [];
-    } catch {
-      return [];
-    }
-  });
-
-  // Pinned Articles (article IDs)
-  const [pinnedArticles, setPinnedArticles] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.PINNED_ARTICLES);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
-        }
-      }
-      return [];
-    } catch {
-      return [];
-    }
-  });
+  // Server-owned reader state. Everything here is rehydrated from InsForge
+  // after sign-in; nothing is loaded from localStorage so a stale cache can
+  // never show another account's data.
+  const [bookmarks, setBookmarks] = useState<string[]>([]);
+  const [likedArticles, setLikedArticles] = useState<string[]>([]);
+  const [readingHistory, setReadingHistory] = useState<
+    { articleId: string; readAt: string }[]
+  >([]);
+  const [followedAuthors, setFollowedAuthors] = useState<string[]>([]);
+  const [drafts, setDrafts] = useState<Partial<Article>[]>([]);
+  const [pinnedArticles, setPinnedArticles] = useState<string[]>([]);
 
   // Reading Settings
   const [readingSettings, setReadingSettings] = useState<ReadingSettings>(() => {
@@ -503,15 +432,11 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   });
 
-  // User Profile
-  const [userProfile, setUserProfile] = useState<UserProfile>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.USER_PROFILE);
-      return saved ? { ...DEFAULT_USER_PROFILE, ...JSON.parse(saved) } : DEFAULT_USER_PROFILE;
-    } catch {
-      return DEFAULT_USER_PROFILE;
-    }
-  });
+  // User Profile. Identity always comes from InsForge; a cached profile can
+  // never grant admin UI because account_type is reset until the server
+  // verifies the session.
+  const [userProfile, setUserProfile] = useState<UserProfile>(DEFAULT_USER_PROFILE);
+  const [authReady, setAuthReady] = useState(false);
 
   // Writer Subscription Modal State
   const [isWriterModalOpen, setIsWriterModalOpen] = useState(false);
@@ -534,37 +459,15 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
     planPeriod: 'monthly' | 'yearly';
     paymentMethod: string;
   }) => {
-    const expiresDate = new Date();
-    if (formData.planPeriod === 'yearly') {
-      expiresDate.setFullYear(expiresDate.getFullYear() + 1);
-    } else {
-      expiresDate.setMonth(expiresDate.getMonth() + 1);
-    }
-
-    const updatedProfile: UserProfile = {
-      ...userProfile,
-      name: formData.name,
-      email: formData.email,
-      handle: formData.handle,
-      accountType: 'writer',
-      role: 'Penulis Terverifikasi & Kreator Konten',
-      isVerified: true,
-      subscription: {
-        status: 'active',
-        plan: formData.planPeriod === 'yearly' ? 'yearly_writer' : 'monthly_writer',
-        priceFormatted: formData.planPeriod === 'yearly' ? 'Rp 490.000 / tahun' : 'Rp 49.000 / bulan',
-        monthlyFee: formData.planPeriod === 'yearly' ? 490000 : 49000,
-        startDate: new Date().toISOString(),
-        expiresAt: expiresDate.toISOString(),
-        autoRenew: true,
-        paymentMethod: formData.paymentMethod,
-      },
-    };
-
-    setUserProfile(updatedProfile);
-    try {
-      localStorage.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(updatedProfile));
-    } catch {}
+    // Writer access is only granted after an administrator verifies a payment
+    // transaction. The previous local self-upgrade is intentionally gone.
+    void formData;
+    showToast(
+      currentLang === 'id'
+        ? 'Langganan Penulis diaktifkan setelah pembayaran diverifikasi admin.'
+        : 'Writer access is activated after an admin verifies your payment.',
+      'info'
+    );
   };
 
   const switchAccountType = (accountType: 'admin' | 'writer' | 'reader') => {
@@ -610,9 +513,14 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     setUserProfile(updated);
-    try {
-      localStorage.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(updated));
-    } catch {}
+
+    if (INSFORGE_ENABLED && isUserSignedIn(userProfile)) {
+      void updateProfileRecord(userProfile.id!, {
+        accountType,
+        role: roleTitle,
+        isVerified,
+      });
+    }
 
     const roleLabels = {
       admin: currentLang === 'id' ? 'Admin (Bisa Pin Semua Artikel)' : 'Admin (Can Pin All Articles)',
@@ -623,18 +531,10 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
     showToast(roleLabels[accountType], 'info');
   };
 
-  // Admin Payment Configuration State & Handlers
-  const [adminPaymentConfig, setAdminPaymentConfig] = useState<AdminPaymentConfig>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.ADMIN_PAYMENT_CONFIG);
-      if (saved) {
-        return { ...DEFAULT_ADMIN_PAYMENT_CONFIG, ...JSON.parse(saved) };
-      }
-      return DEFAULT_ADMIN_PAYMENT_CONFIG;
-    } catch {
-      return DEFAULT_ADMIN_PAYMENT_CONFIG;
-    }
-  });
+  // Admin payment configuration (server: public.app_settings).
+  const [adminPaymentConfig, setAdminPaymentConfig] = useState<AdminPaymentConfig>(
+    DEFAULT_ADMIN_PAYMENT_CONFIG
+  );
 
   const [isAdminPaymentModalOpen, setIsAdminPaymentModalOpen] = useState(false);
 
@@ -643,9 +543,9 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const saveAdminPaymentConfigToStorage = (newConfig: AdminPaymentConfig) => {
     setAdminPaymentConfig(newConfig);
-    try {
-      localStorage.setItem(STORAGE_KEYS.ADMIN_PAYMENT_CONFIG, JSON.stringify(newConfig));
-    } catch {}
+    if (INSFORGE_ENABLED && userProfile.accountType === 'admin') {
+      void savePaymentConfig(newConfig, userProfile.id);
+    }
   };
 
   const updateAdminPaymentConfig = (newConfig: Partial<AdminPaymentConfig>) => {
@@ -709,25 +609,8 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
   };
 
-  // Real Transactions State & Storage
-  const [transactions, setTransactions] = useState<PaymentTransaction[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.TRANSACTIONS);
-      if (saved) {
-        return JSON.parse(saved);
-      }
-      return [];
-    } catch {
-      return [];
-    }
-  });
-
-  const saveTransactionsToStorage = (updatedList: PaymentTransaction[]) => {
-    setTransactions(updatedList);
-    try {
-      localStorage.setItem(STORAGE_KEYS.TRANSACTIONS, JSON.stringify(updatedList));
-    } catch {}
-  };
+  // Payment transactions (server: public.payment_transactions).
+  const [transactions, setTransactions] = useState<PaymentTransaction[]>([]);
 
   const pendingTransactionsCount = transactions.filter((t) => t.status === 'pending_verification').length;
 
@@ -747,8 +630,11 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
     autoVerify?: boolean;
   }): PaymentTransaction => {
     const newTx: PaymentTransaction = {
-      id: `TRX-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
-      userId: userProfile.id || 'user-me',
+      id:
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `TRX-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
+      userId: isUserSignedIn(userProfile) ? userProfile.id : undefined,
       userName: transactionData.userName,
       userEmail: transactionData.userEmail,
       userHandle: transactionData.userHandle,
@@ -767,166 +653,172 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
       verifiedBy: transactionData.autoVerify ? 'Payment Gateway Automated Verification' : undefined,
     };
 
-    const updatedList = [newTx, ...transactions];
-    saveTransactionsToStorage(updatedList);
+    setTransactions((prev) => [newTx, ...prev]);
 
-    // If auto-verified (e.g. production card 3DS / Live Webhook)
-    if (transactionData.autoVerify) {
-      const expiresDate = new Date();
-      if (transactionData.plan === 'yearly') {
-        expiresDate.setFullYear(expiresDate.getFullYear() + 1);
-      } else {
-        expiresDate.setMonth(expiresDate.getMonth() + 1);
-      }
+    if (INSFORGE_ENABLED && isUserSignedIn(userProfile)) {
+      void (async () => {
+        const saved = await insertPaymentTransaction({
+          id: newTx.id,
+          userId: userProfile.id,
+          userName: newTx.userName,
+          userEmail: newTx.userEmail,
+          userHandle: newTx.userHandle,
+          plan: newTx.plan,
+          amount: newTx.amount,
+          formattedAmount: newTx.formattedAmount,
+          paymentMethod: newTx.paymentMethod,
+          paymentReference: newTx.paymentReference,
+          senderAccountName: newTx.senderAccountName,
+          senderBankOrWallet: newTx.senderBankOrWallet,
+          paymentProofUrl: newTx.paymentProofUrl,
+          notes: newTx.notes,
+        });
 
-      const updatedProfile: UserProfile = {
-        ...userProfile,
-        name: transactionData.userName,
-        email: transactionData.userEmail,
-        handle: transactionData.userHandle,
-        accountType: 'writer',
-        role: 'Penulis Terverifikasi & Kreator Konten',
-        isVerified: true,
-        pendingSubscription: undefined,
-        subscription: {
-          status: 'active',
-          plan: transactionData.plan === 'yearly' ? 'yearly_writer' : 'monthly_writer',
-          priceFormatted: transactionData.formattedAmount,
-          monthlyFee: transactionData.amount,
-          startDate: new Date().toISOString(),
-          expiresAt: expiresDate.toISOString(),
-          autoRenew: true,
-          paymentMethod: transactionData.paymentMethod,
-          paymentReference: transactionData.paymentReference,
-          transactionId: newTx.id,
-        },
-      };
-
-      setUserProfile(updatedProfile);
-      try {
-        localStorage.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(updatedProfile));
-      } catch {}
-      showToast('Pembayaran berhasil diproses dan status Penulis Anda telah aktif!', 'success');
-    } else {
-      // Pending manual/admin verification
-      const updatedProfile: UserProfile = {
-        ...userProfile,
-        name: transactionData.userName,
-        email: transactionData.userEmail,
-        handle: transactionData.userHandle,
-        pendingSubscription: newTx,
-      };
-
-      setUserProfile(updatedProfile);
-      try {
-        localStorage.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(updatedProfile));
-      } catch {}
-      showToast('Bukti pembayaran Anda berhasil dikirim! Admin akan memverifikasi dan mengaktifkan akun Penulis Anda.', 'info');
+        // Only an admin may self-verify; the database rejects anything else.
+        if (saved && transactionData.autoVerify && userProfile.accountType === 'admin') {
+          await updatePaymentTransaction(newTx.id, {
+            status: 'verified',
+            verified_at: new Date().toISOString(),
+            verified_by: 'Payment Gateway Automated Verification',
+          });
+          const activated = await activateWriterSubscription(userProfile.id!, {
+            ...newTx,
+            status: 'verified',
+          });
+          if (activated) {
+            setUserProfile((prev) => ({ ...prev, ...profileRowToUserProfile(activated) }));
+          }
+        }
+      })();
     }
+
+    const updatedProfile: UserProfile = transactionData.autoVerify
+      ? {
+          ...userProfile,
+          name: transactionData.userName,
+          email: transactionData.userEmail,
+          handle: transactionData.userHandle,
+          accountType: 'writer',
+          role: 'Penulis Terverifikasi & Kreator Konten',
+          isVerified: true,
+          pendingSubscription: undefined,
+          subscription: {
+            status: 'active',
+            plan: transactionData.plan === 'yearly' ? 'yearly_writer' : 'monthly_writer',
+            priceFormatted: transactionData.formattedAmount,
+            monthlyFee: transactionData.amount,
+            startDate: new Date().toISOString(),
+            expiresAt: new Date(
+              transactionData.plan === 'yearly'
+                ? Date.now() + 365 * 24 * 60 * 60 * 1000
+                : Date.now() + 30 * 24 * 60 * 60 * 1000
+            ).toISOString(),
+            autoRenew: true,
+            paymentMethod: transactionData.paymentMethod,
+            paymentReference: transactionData.paymentReference,
+            transactionId: newTx.id,
+          },
+        }
+      : {
+          ...userProfile,
+          name: transactionData.userName,
+          email: transactionData.userEmail,
+          handle: transactionData.userHandle,
+          pendingSubscription: newTx,
+        };
+
+    setUserProfile(updatedProfile);
+
+    showToast(
+      transactionData.autoVerify
+        ? 'Pembayaran berhasil diproses dan status Penulis Anda telah aktif!'
+        : 'Bukti pembayaran Anda berhasil dikirim! Admin akan memverifikasi dan mengaktifkan akun Penulis Anda.',
+      transactionData.autoVerify ? 'success' : 'info'
+    );
 
     return newTx;
   };
 
   const verifyTransaction = (transactionId: string) => {
-    let targetTx: PaymentTransaction | undefined;
-    const updatedList = transactions.map((t) => {
-      if (t.id === transactionId) {
-        targetTx = {
-          ...t,
-          status: 'verified' as const,
-          verifiedAt: new Date().toISOString(),
-          verifiedBy: userProfile.name || 'Super Administrator',
-        };
-        return targetTx;
-      }
-      return t;
-    });
+    const targetTx = transactions.find((t) => t.id === transactionId);
+    if (!targetTx) return;
 
-    saveTransactionsToStorage(updatedList);
+    const verifiedAt = new Date().toISOString();
+    const verifiedBy = userProfile.name || 'Super Administrator';
 
-    if (targetTx) {
-      const expiresDate = new Date();
-      if (targetTx.plan === 'yearly') {
-        expiresDate.setFullYear(expiresDate.getFullYear() + 1);
-      } else {
-        expiresDate.setMonth(expiresDate.getMonth() + 1);
-      }
+    setTransactions((prev) =>
+      prev.map((t) =>
+        t.id === transactionId
+          ? { ...t, status: 'verified', verifiedAt, verifiedBy }
+          : t
+      )
+    );
 
-      // If this transaction belongs to current active user profile
-      const updatedProfile: UserProfile = {
-        ...userProfile,
-        accountType: 'writer',
-        role: 'Penulis Terverifikasi & Kreator Konten',
-        isVerified: true,
-        pendingSubscription: undefined,
-        subscription: {
-          status: 'active',
-          plan: targetTx.plan === 'yearly' ? 'yearly_writer' : 'monthly_writer',
-          priceFormatted: targetTx.formattedAmount,
-          monthlyFee: targetTx.amount,
-          startDate: new Date().toISOString(),
-          expiresAt: expiresDate.toISOString(),
-          autoRenew: true,
-          paymentMethod: targetTx.paymentMethod,
-          paymentReference: targetTx.paymentReference,
-          transactionId: targetTx.id,
-        },
-      };
+    if (INSFORGE_ENABLED && userProfile.accountType === 'admin') {
+      void (async () => {
+        await updatePaymentTransaction(transactionId, {
+          status: 'verified',
+          verified_at: verifiedAt,
+          verified_by: verifiedBy,
+        });
 
-      setUserProfile(updatedProfile);
-      try {
-        localStorage.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(updatedProfile));
-      } catch {}
-
-      showToast(`Transaksi ${targetTx.id} terverifikasi! Akun penulis berhasil diaktifkan.`, 'success');
+        if (targetTx.userId) {
+          const activated = await activateWriterSubscription(targetTx.userId, {
+            ...targetTx,
+            status: 'verified',
+            verifiedAt,
+            verifiedBy,
+          });
+          if (activated && targetTx.userId === userProfile.id) {
+            setUserProfile((prev) => ({ ...prev, ...profileRowToUserProfile(activated) }));
+          }
+        }
+      })();
     }
+
+    showToast(`Transaksi ${targetTx.id} terverifikasi! Akun penulis berhasil diaktifkan.`, 'success');
   };
 
   const rejectTransaction = (transactionId: string, reason?: string) => {
-    const updatedList = transactions.map((t) => {
-      if (t.id === transactionId) {
-        return {
-          ...t,
-          status: 'rejected' as const,
-          rejectionReason: reason || 'Bukti transfer tidak sesuai nominal atau tidak valid.',
-          verifiedAt: new Date().toISOString(),
-          verifiedBy: userProfile.name || 'Super Administrator',
-        };
-      }
-      return t;
-    });
+    const verifiedAt = new Date().toISOString();
+    const verifiedBy = userProfile.name || 'Super Administrator';
+    const rejectionReason =
+      reason || 'Bukti transfer tidak sesuai nominal atau tidak valid.';
 
-    saveTransactionsToStorage(updatedList);
+    setTransactions((prev) =>
+      prev.map((t) =>
+        t.id === transactionId
+          ? { ...t, status: 'rejected', rejectionReason, verifiedAt, verifiedBy }
+          : t
+      )
+    );
+
+    if (INSFORGE_ENABLED && userProfile.accountType === 'admin') {
+      void updatePaymentTransaction(transactionId, {
+        status: 'rejected',
+        rejection_reason: rejectionReason,
+        verified_at: verifiedAt,
+        verified_by: verifiedBy,
+      });
+    }
 
     if (userProfile.pendingSubscription?.id === transactionId) {
-      const updatedProfile = {
-        ...userProfile,
-        pendingSubscription: undefined,
-      };
-      setUserProfile(updatedProfile);
-      try {
-        localStorage.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(updatedProfile));
-      } catch {}
+      setUserProfile((prev) => ({ ...prev, pendingSubscription: undefined }));
     }
 
     showToast(`Transaksi ${transactionId} ditolak.`, 'error');
   };
 
   const deleteTransaction = (transactionId: string) => {
-    const updatedList = transactions.filter((t) => t.id !== transactionId);
-    saveTransactionsToStorage(updatedList);
+    setTransactions((prev) => prev.filter((t) => t.id !== transactionId));
+    if (INSFORGE_ENABLED) {
+      void deletePaymentTransaction(transactionId);
+    }
     showToast('Data transaksi berhasil dihapus.', 'info');
   };
 
   const cancelPendingSubscription = () => {
-    const updatedProfile = {
-      ...userProfile,
-      pendingSubscription: undefined,
-    };
-    setUserProfile(updatedProfile);
-    try {
-      localStorage.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(updatedProfile));
-    } catch {}
+    setUserProfile((prev) => ({ ...prev, pendingSubscription: undefined }));
     showToast('Pengajuan langganan dibatalkan.', 'info');
   };
 
@@ -1011,61 +903,8 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
     lastFollow: 0,
   });
 
-  // Persist articles
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.ARTICLES, JSON.stringify(articles));
-    } catch (e) {
-      console.error(e);
-    }
-  }, [articles]);
-
-  // Persist bookmarks
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.BOOKMARKS, JSON.stringify(bookmarks));
-    } catch (e) {
-      console.error(e);
-    }
-  }, [bookmarks]);
-
-  // Persist liked articles
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.LIKED_ARTICLES, JSON.stringify(likedArticles));
-    } catch (e) {
-      console.error(e);
-    }
-  }, [likedArticles]);
-
-  // Persist history
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.HISTORY, JSON.stringify(readingHistory));
-    } catch (e) {
-      console.error(e);
-    }
-  }, [readingHistory]);
-
-  // Persist drafts
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.DRAFTS, JSON.stringify(drafts));
-    } catch (e) {
-      console.error(e);
-    }
-  }, [drafts]);
-
-  // Persist pinned articles
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.PINNED_ARTICLES, JSON.stringify(pinnedArticles));
-    } catch (e) {
-      console.error(e);
-    }
-  }, [pinnedArticles]);
-
-  // Persist reading settings
+  // Reading preferences are a device-local UI concern; everything else lives
+  // in Postgres.
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(readingSettings));
@@ -1073,24 +912,6 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
       console.error(e);
     }
   }, [readingSettings]);
-
-  // Persist user profile
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(userProfile));
-    } catch (e) {
-      console.error(e);
-    }
-  }, [userProfile]);
-
-  // Persist followed authors
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.FOLLOWED_AUTHORS, JSON.stringify(followedAuthors));
-    } catch (e) {
-      console.error(e);
-    }
-  }, [followedAuthors]);
 
   // Toast Helpers
   const showToast = (message: string, type: 'success' | 'info' | 'error' = 'info') => {
@@ -1104,6 +925,137 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const dismissToast = (id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
+
+  // -------------------------------------------------------------------------
+  // InsForge session + server state
+  // -------------------------------------------------------------------------
+
+  const isUserSignedIn = (profile: UserProfile | null | undefined): profile is UserProfile =>
+    Boolean(
+      INSFORGE_ENABLED &&
+        profile?.id &&
+        profile.id !== DEFAULT_USER_PROFILE.id &&
+        profile.email
+    );
+
+  const loadViewerData = useCallback(async (profile: UserProfile) => {
+    if (!INSFORGE_ENABLED || !profile.id) return;
+    const snapshot = await fetchViewerSnapshot(profile);
+    if (snapshot.bookmarks) setBookmarks(snapshot.bookmarks);
+    if (snapshot.likedArticleIds) {
+      setLikedArticles(snapshot.likedArticleIds);
+      setArticles((prev) =>
+        prev.map((article) => ({
+          ...article,
+          isLikedByUser: snapshot.likedArticleIds!.includes(article.id),
+        }))
+      );
+    }
+    if (snapshot.readingHistory) setReadingHistory(snapshot.readingHistory);
+    if (snapshot.followedAuthorIds) setFollowedAuthors(snapshot.followedAuthorIds);
+    if (snapshot.drafts) setDrafts(snapshot.drafts);
+    if (snapshot.transactions) {
+      setTransactions(snapshot.transactions);
+      const pending = snapshot.transactions.find(
+        (tx) =>
+          tx.userId === profile.id && tx.status === 'pending_verification'
+      );
+      setUserProfile((prev) => ({
+        ...prev,
+        pendingSubscription: pending ?? undefined,
+      }));
+    }
+    if (snapshot.paymentConfig) {
+      setAdminPaymentConfig({ ...DEFAULT_ADMIN_PAYMENT_CONFIG, ...snapshot.paymentConfig });
+    } else {
+      const publicConfig = await fetchPublicPaymentConfig();
+      if (publicConfig) {
+        setAdminPaymentConfig({ ...DEFAULT_ADMIN_PAYMENT_CONFIG, ...publicConfig });
+      }
+    }
+  }, []);
+
+  const refreshContent = useCallback(async () => {
+    if (!INSFORGE_ENABLED) return;
+    const loaded = await fetchPublishedArticles();
+    setArticles(loaded);
+    setPinnedArticles(loaded.filter((article) => article.isPinned).map((article) => article.id));
+  }, []);
+
+  const applySessionProfile = useCallback(
+    (profile: UserProfile) => {
+      setUserProfile({ ...profile, avatar: profile.avatar || DEFAULT_AVATAR });
+      void loadViewerData(profile);
+    },
+    [loadViewerData]
+  );
+
+  const signOut = useCallback(async () => {
+    await signOutUser();
+    setUserProfile(DEFAULT_USER_PROFILE);
+    setBookmarks([]);
+    setLikedArticles([]);
+    setReadingHistory([]);
+    setFollowedAuthors([]);
+    setDrafts([]);
+    setPinnedArticles([]);
+    setTransactions([]);
+    setAdminPaymentConfig(DEFAULT_ADMIN_PAYMENT_CONFIG);
+    setActiveView('feed');
+    setCurrentArticle(null);
+    setNotFoundArticleId(null);
+    showToast(currentLang === 'id' ? 'Anda telah keluar dari akun' : 'Signed out', 'info');
+  }, [currentLang]);
+
+  // Load published content and rehydrate the saved InsForge session once.
+  useEffect(() => {
+    let cancelled = false;
+
+    const boot = async () => {
+      if (!INSFORGE_ENABLED) {
+        setAuthReady(true);
+        return;
+      }
+
+      try {
+        const loaded = await fetchPublishedArticles();
+        if (!cancelled) {
+          setArticles(loaded);
+          setPinnedArticles(
+            loaded.filter((article) => article.isPinned).map((article) => article.id)
+          );
+        }
+      } catch (error) {
+        console.warn('Could not load published content', error);
+      }
+
+      try {
+        if (hasStoredSession()) {
+          const profile = await restoreViewerSession();
+          if (!cancelled && profile) {
+            setUserProfile(profile);
+            await loadViewerData(profile);
+          }
+        }
+      } catch (error) {
+        console.warn('Could not restore session', error);
+      }
+
+      if (!cancelled) setAuthReady(true);
+    };
+
+    void boot();
+
+    // Access tokens are short lived; refresh them while the app stays open.
+    const refreshTimer = window.setInterval(() => {
+      if (hasStoredSession()) void refreshViewerSession();
+    }, 30 * 60 * 1000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(refreshTimer);
+    };
+  }, [loadViewerData]);
 
   // Synchronize route state when browser Back / Forward is clicked
   useEffect(() => {
@@ -1194,6 +1146,13 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setCurrentArticle({ ...target, views: (target.views || 0) + 1 });
       setNotFoundArticleId(null);
       setActiveView('read');
+
+      if (INSFORGE_ENABLED) {
+        void incrementArticleView(target.id);
+        if (isUserSignedIn(userProfile)) {
+          void recordReadingHistory(target.id, userProfile.id!);
+        }
+      }
 
       try {
         if (typeof window !== 'undefined') {
@@ -1349,6 +1308,15 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const openAdmin = () => {
+    if (userProfile.accountType !== 'admin') {
+      showToast(
+        currentLang === 'id'
+          ? 'Dashboard admin hanya dapat diakses oleh administrator.'
+          : 'The admin dashboard is restricted to administrators.',
+        'error'
+      );
+      return;
+    }
     setCurrentArticle(null);
     setNotFoundArticleId(null);
     setActiveView('admin');
@@ -1444,8 +1412,12 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
       showToast(currentLang === 'id' ? 'Batal menyukai' : 'Unliked article', 'info');
     }
 
+    if (isUserSignedIn(userProfile)) {
+      void setArticleLike(articleId, userProfile.id!, !isAlreadyLiked);
+    }
+
     return !isAlreadyLiked;
-  }, [likedArticles, currentArticle, currentLang]);
+  }, [likedArticles, currentArticle, currentLang, userProfile]);
 
   const addClap = (articleId: string) => {
     // Sync clap with like
@@ -1457,9 +1429,15 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const exists = prev.includes(articleId);
       if (exists) {
         showToast('Removed from reading list', 'info');
+        if (isUserSignedIn(userProfile)) {
+          void setBookmark(articleId, userProfile.id!, false);
+        }
         return prev.filter((id) => id !== articleId);
       } else {
         showToast('Saved to reading list', 'success');
+        if (isUserSignedIn(userProfile)) {
+          void setBookmark(articleId, userProfile.id!, true);
+        }
         return [articleId, ...prev];
       }
     });
@@ -1489,7 +1467,7 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const cleanAuthor = sanitizePlainText(authorName.trim(), 50) || 'Thoughtful Reader';
 
     const newComment: Comment = {
-      id: 'c_' + Date.now(),
+      id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'c_' + Date.now(),
       authorName: cleanAuthor,
       authorAvatar: userProfile.avatar || DEFAULT_AVATAR,
       content: cleanContent,
@@ -1521,6 +1499,10 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     showToast(currentLang === 'id' ? 'Komentar Anda diterbitkan' : 'Your comment was published', 'success');
+
+    if (isUserSignedIn(userProfile)) {
+      void insertComment(articleId, userProfile.id!, cleanContent, newComment.id);
+    }
   };
 
   const likeComment = (articleId: string, commentId: string) => {
@@ -1561,13 +1543,19 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { ...prev, comments: updatedComments };
       });
     }
+
+    const targetComment = currentArticle?.comments?.find((comment) => comment.id === commentId)
+      ?? articles.find((article) => article.id === articleId)?.comments?.find((comment) => comment.id === commentId);
+
+    if (isUserSignedIn(userProfile) && targetComment) {
+      void setCommentLike(commentId, userProfile.id!, !targetComment.isLikedByUser);
+    }
   };
 
   // Save / Publish Article
   const saveArticle = (articleData: Partial<Article>): Article => {
-    const isInitialArticle = INITIAL_ARTICLES.some((init) => init.id === articleData.id);
-    const existingIndex = (!isInitialArticle && articleData.id) 
-      ? articles.findIndex((a) => a.id === articleData.id) 
+    const existingIndex = articleData.id
+      ? articles.findIndex((a) => a.id === articleData.id)
       : -1;
     const wordCount = (articleData.content || '').trim().split(/\s+/).length;
     const readTimeMinutes = Math.max(1, Math.ceil(wordCount / 200));
@@ -1596,9 +1584,13 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
           bio: '',
         });
 
-    const generatedId = (isNewArticle || !articleData.id || isInitialArticle)
-      ? 'user-art-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7)
-      : articleData.id;
+    const isDraftRecord = Boolean(articleData.id) && drafts.some((d) => d.id === articleData.id);
+    const isExistingRecord = existingIndex >= 0 || isDraftRecord;
+    const generatedId = articleData.id && isExistingRecord
+      ? articleData.id
+      : (typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : 'user-art-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7));
 
     const rawTitle = articleData.title?.trim() || 'Untitled Post';
     const rawSubtitle = articleData.subtitle?.trim() || '';
@@ -1648,17 +1640,55 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
       showToast('Artikel berhasil dipublikasikan!', 'success');
     }
 
-    // Immediately persist to localStorage for instant availability
-    try {
-      const currentStorage = localStorage.getItem(STORAGE_KEYS.ARTICLES);
-      const parsedStorage: Article[] = currentStorage ? JSON.parse(currentStorage) : [];
-      const updatedStorage = [finalArticle, ...parsedStorage.filter((a) => a.id !== finalArticle.id)];
-      localStorage.setItem(STORAGE_KEYS.ARTICLES, JSON.stringify(updatedStorage));
-    } catch {}
+    // Remove from drafts if it was a draft being published
+    if (isDraftRecord) {
+      setDrafts((prev) => prev.filter((d) => d.id !== finalArticle.id));
+    }
 
-    // Remove from drafts if existed
-    if (articleData.id) {
-      deleteDraft(articleData.id);
+    if (INSFORGE_ENABLED && isUserSignedIn(userProfile)) {
+      const serverFields = {
+        title: finalArticle.title,
+        title_id: finalArticle.title_id,
+        subtitle: finalArticle.subtitle,
+        subtitle_id: finalArticle.subtitle_id,
+        content: finalArticle.content,
+        content_id: finalArticle.content_id,
+        summary: finalArticle.summary,
+        summary_id: finalArticle.summary_id,
+        cover_image: finalArticle.coverImage,
+        category_id: finalArticle.category,
+        tags: finalArticle.tags,
+        key_takeaways: finalArticle.keyTakeaways ?? [],
+        key_takeaways_id: finalArticle.keyTakeaways_id ?? [],
+        status: 'published' as const,
+        read_time_minutes: finalArticle.readTimeMinutes,
+        is_pinned: Boolean(articleData.isPinned),
+        published_at: finalArticle.publishedAt,
+      };
+
+      if (isExistingRecord) {
+        void updateArticleRecord(finalArticle.id, serverFields);
+      } else {
+        void insertArticleRecord({
+          id: finalArticle.id,
+          title: finalArticle.title,
+          title_id: finalArticle.title_id,
+          subtitle: finalArticle.subtitle,
+          subtitle_id: finalArticle.subtitle_id,
+          content: finalArticle.content,
+          content_id: finalArticle.content_id,
+          summary: finalArticle.summary,
+          summary_id: finalArticle.summary_id,
+          coverImage: finalArticle.coverImage,
+          category: finalArticle.category,
+          tags: finalArticle.tags,
+          keyTakeaways: finalArticle.keyTakeaways,
+          keyTakeaways_id: finalArticle.keyTakeaways_id,
+          status: 'published',
+          readTimeMinutes: finalArticle.readTimeMinutes,
+          isPinned: Boolean(articleData.isPinned),
+        });
+      }
     }
 
     setCurrentArticle(finalArticle);
@@ -1668,6 +1698,9 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const deleteArticle = (articleId: string) => {
     setArticles((prev) => prev.filter((a) => a.id !== articleId));
     setBookmarks((prev) => prev.filter((id) => id !== articleId));
+    if (INSFORGE_ENABLED) {
+      void deleteArticleRecord(articleId);
+    }
     if (currentArticle?.id === articleId) {
       setCurrentArticle(null);
       setActiveView('feed');
@@ -1722,6 +1755,9 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setArticles((prev) =>
         prev.map((a) => (a.id === articleId ? { ...a, isPinned: false, isFeatured: false, isStaffPick: false } : a))
       );
+      if (INSFORGE_ENABLED) {
+        void updateArticleRecord(articleId, { is_pinned: false });
+      }
       showToast(
         currentLang === 'id' 
           ? (userProfile.accountType === 'admin' ? '[Admin] Postingan dilepas dari Pinned Posts' : 'Postingan dilepas dari Pinned Posts Anda') 
@@ -1733,6 +1769,9 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setArticles((prev) =>
         prev.map((a) => (a.id === articleId ? { ...a, isPinned: true } : a))
       );
+      if (INSFORGE_ENABLED) {
+        void updateArticleRecord(articleId, { is_pinned: true });
+      }
       showToast(
         currentLang === 'id' 
           ? (userProfile.accountType === 'admin' ? '[Admin] Postingan berhasil disematkan ke Pinned Posts!' : 'Postingan karya Anda berhasil disematkan ke Pinned Posts!') 
@@ -1773,14 +1812,34 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setFollowedAuthors((prev) => [...prev, cleanId]);
       showToast(currentLang === 'id' ? `Mengikuti ${displayName}` : `Following ${displayName}`, 'success');
     }
+
+    if (isUserSignedIn(userProfile)) {
+      const targetAuthor = articles
+        .map((article) => article.author)
+        .find(
+          (author) =>
+            author.id.toLowerCase() === cleanId ||
+            (author.handle || '').toLowerCase() === cleanId ||
+            author.name.toLowerCase() === cleanId
+        );
+      const targetId = targetAuthor?.id ?? (/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(authorIdentifier) ? authorIdentifier : '');
+      if (targetId && targetId !== userProfile.id) {
+        void setFollowAuthor(userProfile.id!, targetId, !isCurrentlyFollowing);
+      }
+    }
   };
 
   // Drafts
   const saveDraft = (draftData: Partial<Article>) => {
-    const draftId = draftData.id || 'draft-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6);
+    const existingDraft = draftData.id ? drafts.some((d) => d.id === draftData.id) : false;
+    const draftId = draftData.id || (typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : 'draft-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6));
     const cleanTitle = draftData.title ? sanitizePlainText(draftData.title.trim(), 150) : 'Draf Tanpa Judul';
     const cleanContent = draftData.content ? sanitizeContent(draftData.content.trim()) : '';
     const cleanCategory = draftData.category ? sanitizePlainText(draftData.category.trim(), 40).toLowerCase().replace(/[^a-z0-9]+/g, '-') : 'tutorial';
+    const wordCount = cleanContent.trim() ? cleanContent.trim().split(/\s+/).length : 0;
+    const readTimeMinutes = Math.max(1, Math.ceil(wordCount / 200));
 
     const updatedDraft: Partial<Article> = {
       ...draftData,
@@ -1795,6 +1854,7 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
       publishedAt: draftData.publishedAt || new Date().toISOString(),
       status: 'draft',
       summary: cleanTitle,
+      readTimeMinutes,
     };
 
     setDrafts((prev) => {
@@ -1807,11 +1867,44 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return [updatedDraft, ...prev];
     });
 
+    if (INSFORGE_ENABLED && isUserSignedIn(userProfile)) {
+      const serverFields = {
+        title: cleanTitle,
+        subtitle: updatedDraft.subtitle ?? '',
+        content: cleanContent,
+        summary: cleanTitle,
+        cover_image: updatedDraft.coverImage ?? '',
+        category_id: cleanCategory,
+        tags: updatedDraft.tags ?? [],
+        status: 'draft' as const,
+        read_time_minutes: readTimeMinutes,
+      };
+      if (existingDraft) {
+        void updateArticleRecord(draftId, serverFields);
+      } else {
+        void insertArticleRecord({
+          id: draftId,
+          title: cleanTitle,
+          subtitle: updatedDraft.subtitle ?? '',
+          content: cleanContent,
+          summary: cleanTitle,
+          coverImage: updatedDraft.coverImage ?? '',
+          category: cleanCategory,
+          tags: updatedDraft.tags ?? [],
+          status: 'draft',
+          readTimeMinutes,
+        });
+      }
+    }
+
     showToast(currentLang === 'id' ? 'Disimpan ke folder Drafts' : 'Saved to Drafts folder', 'info');
   };
 
   const deleteDraft = (draftId: string) => {
     setDrafts((prev) => prev.filter((d) => d.id !== draftId));
+    if (INSFORGE_ENABLED && isUserSignedIn(userProfile)) {
+      void deleteArticleRecord(draftId);
+    }
     showToast('Draf dihapus', 'info');
   };
 
@@ -1824,7 +1917,6 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
       status: 'published',
       publishedAt: new Date().toISOString(),
     });
-    deleteDraft(draftId);
     showToast('Draf berhasil dipublikasikan!', 'success');
   };
 
@@ -1838,6 +1930,16 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
       bio: profileData.bio ? sanitizePlainText(profileData.bio, 200) : prev.bio,
       location: profileData.location ? sanitizePlainText(profileData.location, 50) : prev.location,
     }));
+
+    if (INSFORGE_ENABLED && isUserSignedIn(userProfile)) {
+      void updateProfileRecord(userProfile.id!, {
+        name: profileData.name,
+        handle: profileData.handle,
+        avatar: profileData.avatar,
+        bio: profileData.bio,
+        location: profileData.location,
+      });
+    }
   };
 
   const updateReadingSettings = (settings: Partial<ReadingSettings>) => {
@@ -1891,6 +1993,11 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
         toasts,
         writerFollowerCount,
         writerStoriesCount,
+        authReady,
+        isAuthenticated: isUserSignedIn(userProfile),
+        applySessionProfile,
+        signOut,
+        refreshContent,
         currentLang,
         setCurrentLang,
         navigateToFeed,

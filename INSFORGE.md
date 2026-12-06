@@ -24,6 +24,7 @@ Tables:
 | --- | --- |
 | `profiles` | App profile, role (`admin` / `writer` / `reader`), writer subscription state and counters. One row per `auth.users` row. |
 | `public_profiles` (view) | Safe public author projection without email, billing or subscription fields. |
+| `comment_feed` (view) | Comments on published articles joined to safe author fields for anonymous reads. |
 | `categories` | Seeded editorial categories (no dummy articles). |
 | `articles` | Published posts and drafts, bilingual fields, tags, counters and pin flags. |
 | `comments` / `comment_likes` | Threaded comments and per-user comment likes. |
@@ -101,18 +102,24 @@ npx @insforge/cli storage buckets
 npx @insforge/cli metadata
 ```
 
-## Remaining app work
+## App integration status
 
-The database is provisioned. The React app still uses its local storage data layer,
-so these integration steps remain:
+The React app now talks to InsForge directly:
 
-1. Add `@insforge/sdk` and a client module using `VITE_INSFORGE_URL` /
-   `VITE_INSFORGE_ANON_KEY`.
-2. Replace the local admin login with InsForge `signInWithPassword`, then read the
-   `profiles` row to determine `account_type`.
-3. Sync articles, comments, reactions, bookmarks, follows and payment settings
-   between the context state and the InsForge tables.
-4. Upload covers/avatars to the storage buckets and payment proofs to the private
-   bucket.
-5. Add `VITE_INSFORGE_URL` / `VITE_INSFORGE_ANON_KEY` to the GitHub Actions build
-   environment (repository variables) and rebuild the installable apps.
+- `src/lib/insforge.ts` owns the SDK client, row types, mappers and all data/auth
+  helpers.
+- Sign-in, sign-up, 6-digit email verification and password reset use InsForge
+  auth. The admin flag comes from `profiles.account_type`, never local state.
+- Published articles, comments, reactions, bookmarks, follows, drafts, payments
+  and admin payment settings sync with Postgres. localStorage is kept only for
+  UI preferences (theme, language, reading settings).
+- Sessions persist through a refresh token exchanged on startup, which works in
+  the browser, Capacitor WebViews and Tauri.
+- CI builds receive `VITE_INSFORGE_URL` and `VITE_INSFORGE_ANON_KEY` from GitHub
+  repository variables.
+
+Still to wire if needed:
+
+1. Upload covers/avatars to the `article-covers` / `avatars` buckets and payment
+   proofs to the private `payment-proofs` bucket. The tables already store URLs.
+2. Optional realtime subscriptions for comments and payment verification.

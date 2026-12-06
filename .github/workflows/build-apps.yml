@@ -16,6 +16,11 @@ concurrency:
 
 env:
   NODE_VERSION: '24'
+  # InsForge backend. The anon key is public by design; set both as repository
+  # variables (Settings -> Secrets and variables -> Actions -> Variables) so the
+  # web, native and desktop bundles can reach the hosted database and auth.
+  VITE_INSFORGE_URL: ${{ vars.VITE_INSFORGE_URL }}
+  VITE_INSFORGE_ANON_KEY: ${{ vars.VITE_INSFORGE_ANON_KEY }}
   # Optional: set the repository variable VITE_API_BASE_URL (Settings ->
   # Secrets and variables -> Actions -> Variables) to your deployed KuyMase
   # server, e.g. https://kuymase.example.com. This enables server-verified

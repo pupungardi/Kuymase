@@ -4,7 +4,6 @@
   "version": "1.0.0",
   "description": "KuyMase — modern publishing platform for web, mobile and desktop.",
   "author": "KuyMase",
-  "main": "electron/main.cjs",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -32,6 +31,7 @@
     "@capacitor/core": "^9.1.0",
     "@capacitor/ios": "^9.1.0",
     "@google/genai": "^2.4.0",
+    "@insforge/sdk": "^1.5.2",
     "@tailwindcss/vite": "^4.1.14",
     "@vitejs/plugin-react": "^5.0.4",
     "canvas-confetti": "^1.9.4",

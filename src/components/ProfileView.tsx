@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useBlog } from '../context/BlogContext';
+import { requestPasswordReset } from '../lib/insforge';
 import { 
   ArrowLeft, 
   PenSquare, 
@@ -70,7 +71,8 @@ export const ProfileView: React.FC = () => {
     userProfile,
     openWriterSubscription,
     openAdminPaymentModal,
-    openAdmin
+    openAdmin,
+    signOut
   } = useBlog();
 
   const isDarkMode = readingSettings.theme === 'dark';
@@ -107,7 +109,7 @@ export const ProfileView: React.FC = () => {
     setActiveModal(null);
   };
 
-  const handlePasswordChange = (e: React.FormEvent) => {
+  const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentPassword) {
       showToast('Masukkan kata sandi saat ini', 'error');
@@ -121,11 +123,22 @@ export const ProfileView: React.FC = () => {
       showToast('Konfirmasi kata sandi baru tidak cocok', 'error');
       return;
     }
-    showToast('Kata sandi berhasil diperbarui!', 'success');
+    if (!userProfile.email) {
+      showToast('Masuk terlebih dahulu untuk mengubah kata sandi', 'error');
+      return;
+    }
+
+    const result = await requestPasswordReset(userProfile.email);
     setCurrentPassword('');
     setNewPassword('');
     setConfirmPassword('');
     setActiveModal(null);
+    showToast(
+      result.ok
+        ? 'Kode reset kata sandi dikirim ke email Anda. Buka halaman Masuk untuk membuat kata sandi baru.'
+        : result.error || 'Gagal mengirim kode reset kata sandi.',
+      result.ok ? 'success' : 'error'
+    );
   };
 
   const handleFeedbackSubmit = (e: React.FormEvent) => {
@@ -1167,9 +1180,8 @@ export const ProfileView: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => {
-                        showToast(currentLang === 'id' ? 'Anda telah keluar dari akun' : 'Signed out', 'info');
                         setActiveModal(null);
-                        openLogin();
+                        void signOut().then(() => openLogin());
                       }}
                       className="py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-md transition-colors"
                     >

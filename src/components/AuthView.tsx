@@ -1,6 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { useBlog } from '../context/BlogContext';
-import { UserProfile } from '../types';
+import {
+  resetPasswordWithCode,
+  resendVerificationCode,
+  requestPasswordReset,
+  signInUser,
+  signUpUser,
+  verifyEmailCode,
+} from '../lib/insforge';
 import {
   AlertCircle,
   ArrowLeft,
@@ -15,32 +22,20 @@ import {
   X,
 } from 'lucide-react';
 
-type AuthMode = 'login' | 'register' | 'forgot';
+type AuthMode = 'login' | 'register' | 'forgot' | 'verify' | 'reset';
 
 interface FormErrors {
   email?: string;
   password?: string;
   repeatPassword?: string;
   terms?: string;
-}
-
-interface AdminLoginResponse {
-  authenticated?: boolean;
-  accountType?: string;
-  profile?: Partial<UserProfile>;
+  otp?: string;
 }
 
 interface AuthViewProps {
   initialMode?: 'login' | 'register';
 }
 
-// Web builds call the same-origin Express API. Native (Capacitor) and desktop
-// (Electron) bundles set VITE_API_BASE_URL at build time so that server-verified
-// admin sign-in can reach the deployed backend.
-const API_BASE_URL = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '').replace(
-  /\/+$/,
-  ''
-);
 
 const AUTH_COPY = {
   id: {
@@ -82,6 +77,25 @@ const AUTH_COPY = {
     resetSentDescription: (email: string) =>
       `Jika akun dengan email ${email} terdaftar, Anda akan menerima tautan reset kata sandi dalam waktu singkat.`,
     backToSignIn: 'Kembali ke halaman masuk',
+    verifyTitle: 'Verifikasi email Anda',
+    verifyDescription: (email: string) =>
+      `Kami mengirim kode 6 digit ke ${email}. Masukkan kode tersebut untuk mengaktifkan akun.`,
+    otpLabel: 'Kode verifikasi',
+    otpPlaceholder: '123456',
+    verify: 'Verifikasi',
+    verifying: 'Memverifikasi...',
+    resendCode: 'Kirim ulang kode',
+    resendingCode: 'Mengirim ulang...',
+    codeSent: 'Kode verifikasi baru telah dikirim.',
+    resetCodeTitle: 'Atur ulang kata sandi',
+    resetCodeDescription: (email: string) =>
+      `Masukkan kode 6 digit dari email ${email} lalu buat kata sandi baru.`,
+    updatePassword: 'Simpan kata sandi baru',
+    updatingPassword: 'Menyimpan...',
+    passwordUpdated: 'Kata sandi diperbarui. Silakan masuk.',
+    errorOtpRequired: 'Masukkan kode verifikasi.',
+    errorOtpLength: 'Kode verifikasi terdiri dari 6 digit.',
+    errorGeneric: 'Terjadi kesalahan. Silakan coba lagi.',
     continueGuest: 'Lanjutkan sebagai tamu',
     termsTitle: 'Syarat dan Ketentuan',
     termsParagraphOne:
@@ -104,7 +118,7 @@ const AUTH_COPY = {
     loginSuccess: 'Berhasil masuk. Selamat datang kembali!',
     registerSuccess: 'Akun berhasil dibuat. Selamat bergabung!',
     localAccountNote:
-      'Sesi disimpan lokal di perangkat ini. Kredensial admin diverifikasi oleh server; akun pembaca tetap lokal.',
+      'Sesi Anda diamankan dan disinkronkan melalui server KuyMase. Kredensial tidak pernah disimpan di perangkat.',
   },
   en: {
     back: 'Back',
@@ -145,6 +159,25 @@ const AUTH_COPY = {
     resetSentDescription: (email: string) =>
       `If an account exists for ${email}, you will receive a password reset link shortly.`,
     backToSignIn: 'Back to sign in',
+    verifyTitle: 'Verify your email',
+    verifyDescription: (email: string) =>
+      `We sent a 6-digit code to ${email}. Enter it to activate your account.`,
+    otpLabel: 'Verification code',
+    otpPlaceholder: '123456',
+    verify: 'Verify',
+    verifying: 'Verifying...',
+    resendCode: 'Resend code',
+    resendingCode: 'Resending...',
+    codeSent: 'A new verification code has been sent.',
+    resetCodeTitle: 'Reset your password',
+    resetCodeDescription: (email: string) =>
+      `Enter the 6-digit code from ${email}, then choose a new password.`,
+    updatePassword: 'Save new password',
+    updatingPassword: 'Saving...',
+    passwordUpdated: 'Password updated. Please sign in.',
+    errorOtpRequired: 'Please enter the verification code.',
+    errorOtpLength: 'The verification code is 6 digits.',
+    errorGeneric: 'Something went wrong. Please try again.',
     continueGuest: 'Continue as guest',
     termsTitle: 'Terms and Conditions',
     termsParagraphOne:
@@ -166,7 +199,7 @@ const AUTH_COPY = {
     loginSuccess: 'Signed in successfully. Welcome back!',
     registerSuccess: 'Account created successfully. Welcome aboard!',
     localAccountNote:
-      'Session data is stored locally on this device. Admin credentials are verified by the server; reader accounts remain local.',
+      'Your session is secured and synced through the KuyMase server. Credentials are never stored on this device.',
   },
 } as const;
 
@@ -183,18 +216,12 @@ const deriveDisplayName = (email: string) => {
     .slice(0, 50);
 };
 
-const deriveHandle = (email: string) => {
-  const localPart = email.split('@')[0] || '';
-  return localPart.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20);
-};
-
 export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login' }) => {
   const {
     currentLang,
-    userProfile,
     openProfile,
     navigateToFeed,
-    updateUserProfile,
+    applySessionProfile,
     showToast,
   } = useBlog();
 
@@ -204,6 +231,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login' }) => 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [repeatPassword, setRepeatPassword] = useState('');
+  const [otp, setOtp] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
@@ -216,12 +244,14 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login' }) => 
   useEffect(() => {
     setMode(initialMode);
     setErrors({});
+    setOtp('');
     setResetSentTo(null);
   }, [initialMode]);
 
   const switchMode = (nextMode: AuthMode) => {
     setMode(nextMode);
     setErrors({});
+    setOtp('');
     setResetSentTo(null);
     setAcceptedTerms(false);
     setShowPassword(false);
@@ -248,50 +278,15 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login' }) => 
     return undefined;
   };
 
-  const applyIdentityToProfile = (kind: 'signed-in' | 'registered') => {
-    const trimmedEmail = email.trim();
-    const derivedName = deriveDisplayName(trimmedEmail);
-    const derivedHandle = deriveHandle(trimmedEmail);
-    const readerRole =
-      currentLang === 'id' ? 'Pembaca / Regular Reader' : 'Reader / Regular User';
-
-    const updates: Partial<UserProfile> = {
-      email: trimmedEmail,
-      name: userProfile.name || derivedName || 'Pengguna',
-      handle: userProfile.handle || derivedHandle || undefined,
-      role: userProfile.role || readerRole,
-    };
-
-    if (
-      kind === 'registered' &&
-      userProfile.accountType !== 'admin' &&
-      userProfile.accountType !== 'writer'
-    ) {
-      updates.name = derivedName || userProfile.name || 'Pengguna';
-      updates.handle = derivedHandle || userProfile.handle || undefined;
-      updates.accountType = 'reader';
-      updates.role = readerRole;
-      updates.isVerified = false;
-      updates.subscription = undefined;
-    }
-
-    updateUserProfile(updates);
-    showToast(
-      kind === 'registered' ? t.registerSuccess : t.loginSuccess,
-      'success'
-    );
-    navigateToFeed();
+  const validateOtp = (value: string) => {
+    const trimmed = value.trim();
+    if (!trimmed) return t.errorOtpRequired;
+    if (!/^\d{6}$/.test(trimmed)) return t.errorOtpLength;
+    return undefined;
   };
 
-  const applyAdminIdentity = (adminProfile: Partial<UserProfile>) => {
-    updateUserProfile({
-      ...adminProfile,
-      email: adminProfile.email || email.trim(),
-      accountType: 'admin',
-      role: adminProfile.role || 'Super Administrator',
-      isVerified: true,
-      subscription: undefined,
-    });
+  const finishSignIn = (profile: Parameters<typeof applySessionProfile>[0]) => {
+    applySessionProfile(profile);
     showToast(t.loginSuccess, 'success');
     navigateToFeed();
   };
@@ -317,50 +312,34 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login' }) => 
     setErrors({});
     setIsSubmitting(true);
 
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 10000);
-
     try {
-      const response = await fetch(`${API_BASE_URL}/api/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim(), password }),
-        signal: controller.signal,
-      });
-
-      if (response.status === 401) {
-        setErrors({ password: t.errorAdminCredentials });
-        setIsSubmitting(false);
+      const result = await signInUser(email, password);
+      if (result.ok && result.profile) {
+        finishSignIn(result.profile);
         return;
       }
 
-      if (response.ok) {
-        const data: AdminLoginResponse = await response
-          .json()
-          .catch(() => ({}));
-
-        if (
-          data.authenticated &&
-          data.accountType === 'admin' &&
-          data.profile
-        ) {
-          applyAdminIdentity(data.profile);
-          setIsSubmitting(false);
-          return;
-        }
+      if (result.requiresVerification) {
+        setMode('verify');
+        showToast(t.verifyDescription(email.trim()), 'info');
+        return;
       }
-    } catch {
-      // The API is unavailable (for example on a static-only host). Keep the
-      // existing local sign-in behaviour, which can never grant admin access.
-    } finally {
-      window.clearTimeout(timeoutId);
-    }
 
-    applyIdentityToProfile('signed-in');
-    setIsSubmitting(false);
+      if (/verif|not confirmed/i.test(result.error || '')) {
+        setMode('verify');
+        showToast(t.verifyDescription(email.trim()), 'info');
+        return;
+      }
+
+      setErrors({ password: result.error || t.errorLogin });
+    } catch {
+      setErrors({ password: t.errorGeneric });
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleRegisterSubmit = (event: React.FormEvent) => {
+  const handleRegisterSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     const nextErrors: FormErrors = {};
 
@@ -390,13 +369,70 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login' }) => 
 
     setErrors({});
     setIsSubmitting(true);
-    window.setTimeout(() => {
+
+    try {
+      const result = await signUpUser(
+        email,
+        password,
+        deriveDisplayName(email.trim())
+      );
+      if (!result.ok) {
+        setErrors({ email: result.error || t.errorGeneric });
+        return;
+      }
+
+      if (result.requiresVerification || !result.profile) {
+        setMode('verify');
+        showToast(t.verifyDescription(email.trim()), 'info');
+        return;
+      }
+
+      applySessionProfile(result.profile);
+      showToast(t.registerSuccess, 'success');
+      navigateToFeed();
+    } catch {
+      setErrors({ email: t.errorGeneric });
+    } finally {
       setIsSubmitting(false);
-      applyIdentityToProfile('registered');
-    }, 300);
+    }
   };
 
-  const handleForgotSubmit = (event: React.FormEvent) => {
+  const handleVerifySubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const otpError = validateOtp(otp);
+    if (otpError) {
+      setErrors({ otp: otpError });
+      return;
+    }
+
+    setErrors({});
+    setIsSubmitting(true);
+
+    try {
+      const result = await verifyEmailCode(email, otp);
+      if (result.ok && result.profile) {
+        finishSignIn(result.profile);
+        return;
+      }
+      setErrors({ otp: result.error || t.errorGeneric });
+    } catch {
+      setErrors({ otp: t.errorGeneric });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleResendCode = async () => {
+    setIsSubmitting(true);
+    try {
+      const result = await resendVerificationCode(email);
+      showToast(result.ok ? t.codeSent : result.error || t.errorGeneric, result.ok ? 'info' : 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleForgotSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     const nextErrors: FormErrors = {};
 
@@ -414,10 +450,65 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login' }) => 
 
     setErrors({});
     setIsSubmitting(true);
-    window.setTimeout(() => {
-      setIsSubmitting(false);
+
+    try {
+      const result = await requestPasswordReset(email);
+      if (!result.ok) {
+        setErrors({ email: result.error || t.errorGeneric });
+        return;
+      }
       setResetSentTo(email.trim());
-    }, 280);
+      setMode('reset');
+      showToast(t.resetCodeDescription(email.trim()), 'info');
+    } catch {
+      setErrors({ email: t.errorGeneric });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleResetSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const nextErrors: FormErrors = {};
+
+    const otpError = validateOtp(otp);
+    if (otpError) nextErrors.otp = otpError;
+
+    if (!password) {
+      nextErrors.password = t.errorPasswordRequired;
+    } else if (password.length < 8) {
+      nextErrors.password = t.errorPasswordMinEight;
+    }
+
+    if (!repeatPassword) {
+      nextErrors.repeatPassword = t.errorRepeatRequired;
+    } else if (repeatPassword !== password) {
+      nextErrors.repeatPassword = t.errorPasswordMismatch;
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
+      return;
+    }
+
+    setErrors({});
+    setIsSubmitting(true);
+
+    try {
+      const result = await resetPasswordWithCode(email, otp, password);
+      if (!result.ok) {
+        setErrors({ otp: result.error || t.errorGeneric });
+        return;
+      }
+      setPassword('');
+      setRepeatPassword('');
+      switchMode('login');
+      showToast(t.passwordUpdated, 'success');
+    } catch {
+      setErrors({ otp: t.errorGeneric });
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const inputBaseClass =
@@ -473,7 +564,11 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login' }) => 
               ? t.loginTitle
               : mode === 'register'
                 ? t.registerTitle
-                : t.forgotTitle
+                : mode === 'forgot'
+                  ? t.forgotTitle
+                  : mode === 'verify'
+                    ? t.verifyTitle
+                    : t.resetCodeTitle
           }
           className="w-full bg-white rounded-2xl shadow-[0_12px_32px_-8px_rgba(15,23,42,0.09)] p-6 sm:p-8"
         >
@@ -1037,6 +1132,281 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login' }) => 
                 </form>
               )}
             </div>
+          )}
+
+          {/* VERIFY EMAIL */}
+          {mode === 'verify' && (
+            <form onSubmit={handleVerifySubmit} noValidate className="flex flex-col">
+              <h1 className="text-[22px] leading-snug font-bold tracking-tight text-slate-900 mb-2">
+                {t.verifyTitle}
+              </h1>
+              <p className="text-sm leading-relaxed text-slate-600 mb-6 max-w-[40ch]">
+                {t.verifyDescription(email.trim())}
+              </p>
+
+              <div className="mb-4">
+                <label htmlFor="auth-verify-otp" className="block text-sm font-medium text-slate-800 mb-1.5">
+                  {t.otpLabel}
+                  <span className="text-red-600 ml-0.5" aria-hidden="true">
+                    *
+                  </span>
+                  <span className="sr-only"> {t.required}</span>
+                </label>
+                <div className="relative">
+                  <Lock
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400"
+                  />
+                  <input
+                    id="auth-verify-otp"
+                    name="otp"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    required
+                    value={otp}
+                    onChange={(event) => {
+                      setOtp(event.target.value.replace(/\D/g, '').slice(0, 6));
+                      if (errors.otp) {
+                        setErrors((prev) => ({ ...prev, otp: undefined }));
+                      }
+                    }}
+                    placeholder={t.otpPlaceholder}
+                    aria-invalid={Boolean(errors.otp)}
+                    aria-describedby={errors.otp ? 'auth-verify-otp-error' : undefined}
+                    className={`${inputBaseClass} pl-10 pr-3.5 tracking-[0.3em] ${
+                      errors.otp ? inputErrorClass : inputNormalClass
+                    }`}
+                  />
+                </div>
+                {errors.otp && (
+                  <div id="auth-verify-otp-error">{errorText(errors.otp)}</div>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="w-full h-11 rounded-xl bg-blue-700 hover:bg-blue-800 active:bg-blue-900 text-white text-sm font-semibold transition-colors duration-150 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2 whitespace-nowrap"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 aria-hidden="true" className="w-4 h-4 animate-spin" />
+                    <span>{t.verifying}</span>
+                  </>
+                ) : (
+                  <span>{t.verify}</span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleResendCode()}
+                disabled={isSubmitting}
+                className="mt-3 w-full min-h-[40px] text-sm font-medium text-blue-700 hover:text-blue-800 hover:underline underline-offset-4 cursor-pointer rounded disabled:opacity-60"
+              >
+                {t.resendCode}
+              </button>
+
+              <p className="mt-4 text-center text-sm text-slate-600">
+                <button
+                  type="button"
+                  onClick={() => switchMode('login')}
+                  className="font-medium text-blue-700 hover:text-blue-800 hover:underline underline-offset-4 cursor-pointer rounded px-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700/30 transition-colors duration-150"
+                >
+                  {t.backToSignIn}
+                </button>
+              </p>
+            </form>
+          )}
+
+          {/* RESET PASSWORD WITH CODE */}
+          {mode === 'reset' && (
+            <form onSubmit={handleResetSubmit} noValidate className="flex flex-col">
+              <h1 className="text-[22px] leading-snug font-bold tracking-tight text-slate-900 mb-2">
+                {t.resetCodeTitle}
+              </h1>
+              <p className="text-sm leading-relaxed text-slate-600 mb-6 max-w-[40ch]">
+                {t.resetCodeDescription(resetSentTo || email.trim())}
+              </p>
+
+              <div className="mb-4">
+                <label htmlFor="auth-reset-otp" className="block text-sm font-medium text-slate-800 mb-1.5">
+                  {t.otpLabel}
+                  <span className="text-red-600 ml-0.5" aria-hidden="true">
+                    *
+                  </span>
+                  <span className="sr-only"> {t.required}</span>
+                </label>
+                <div className="relative">
+                  <Lock
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400"
+                  />
+                  <input
+                    id="auth-reset-otp"
+                    name="otp"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    required
+                    value={otp}
+                    onChange={(event) => {
+                      setOtp(event.target.value.replace(/\D/g, '').slice(0, 6));
+                      if (errors.otp) {
+                        setErrors((prev) => ({ ...prev, otp: undefined }));
+                      }
+                    }}
+                    placeholder={t.otpPlaceholder}
+                    aria-invalid={Boolean(errors.otp)}
+                    aria-describedby={errors.otp ? 'auth-reset-otp-error' : undefined}
+                    className={`${inputBaseClass} pl-10 pr-3.5 tracking-[0.3em] ${
+                      errors.otp ? inputErrorClass : inputNormalClass
+                    }`}
+                  />
+                </div>
+                {errors.otp && (
+                  <div id="auth-reset-otp-error">{errorText(errors.otp)}</div>
+                )}
+              </div>
+
+              <div className="mb-4">
+                <label htmlFor="auth-reset-password" className="block text-sm font-medium text-slate-800 mb-1.5">
+                  {t.passwordLabel}
+                  <span className="text-red-600 ml-0.5" aria-hidden="true">
+                    *
+                  </span>
+                  <span className="sr-only"> {t.required}</span>
+                </label>
+                <div className="relative">
+                  <Lock
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400"
+                  />
+                  <input
+                    id="auth-reset-password"
+                    name="password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    required
+                    value={password}
+                    onChange={(event) => {
+                      setPassword(event.target.value);
+                      if (errors.password || errors.repeatPassword) {
+                        setErrors((prev) => ({
+                          ...prev,
+                          password: undefined,
+                          repeatPassword: undefined,
+                        }));
+                      }
+                    }}
+                    placeholder={t.newPasswordPlaceholder}
+                    aria-invalid={Boolean(errors.password)}
+                    aria-describedby={errors.password ? 'auth-reset-password-error' : undefined}
+                    className={`${inputBaseClass} pl-10 pr-11 ${
+                      errors.password ? inputErrorClass : inputNormalClass
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? t.hidePassword : t.showPassword}
+                    className="absolute right-1 top-1/2 -translate-y-1/2 w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700/30"
+                  >
+                    {showPassword ? (
+                      <EyeOff aria-hidden="true" className="w-4 h-4" />
+                    ) : (
+                      <Eye aria-hidden="true" className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+                {errors.password && (
+                  <div id="auth-reset-password-error">{errorText(errors.password)}</div>
+                )}
+              </div>
+
+              <div className="mb-5">
+                <label htmlFor="auth-reset-repeat-password" className="block text-sm font-medium text-slate-800 mb-1.5">
+                  {t.repeatPasswordLabel}
+                  <span className="text-red-600 ml-0.5" aria-hidden="true">
+                    *
+                  </span>
+                  <span className="sr-only"> {t.required}</span>
+                </label>
+                <div className="relative">
+                  <Lock
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400"
+                  />
+                  <input
+                    id="auth-reset-repeat-password"
+                    name="repeatPassword"
+                    type={showRepeatPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    required
+                    value={repeatPassword}
+                    onChange={(event) => {
+                      setRepeatPassword(event.target.value);
+                      if (errors.repeatPassword) {
+                        setErrors((prev) => ({ ...prev, repeatPassword: undefined }));
+                      }
+                    }}
+                    placeholder={t.repeatPasswordPlaceholder}
+                    aria-invalid={Boolean(errors.repeatPassword)}
+                    aria-describedby={
+                      errors.repeatPassword ? 'auth-reset-repeat-password-error' : undefined
+                    }
+                    className={`${inputBaseClass} pl-10 pr-11 ${
+                      errors.repeatPassword ? inputErrorClass : inputNormalClass
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowRepeatPassword((prev) => !prev)}
+                    aria-label={showRepeatPassword ? t.hideRepeatPassword : t.showRepeatPassword}
+                    className="absolute right-1 top-1/2 -translate-y-1/2 w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700/30"
+                  >
+                    {showRepeatPassword ? (
+                      <EyeOff aria-hidden="true" className="w-4 h-4" />
+                    ) : (
+                      <Eye aria-hidden="true" className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+                {errors.repeatPassword && (
+                  <div id="auth-reset-repeat-password-error">
+                    {errorText(errors.repeatPassword)}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="w-full h-11 rounded-xl bg-blue-700 hover:bg-blue-800 active:bg-blue-900 text-white text-sm font-semibold transition-colors duration-150 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2 whitespace-nowrap"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 aria-hidden="true" className="w-4 h-4 animate-spin" />
+                    <span>{t.updatingPassword}</span>
+                  </>
+                ) : (
+                  <span>{t.updatePassword}</span>
+                )}
+              </button>
+
+              <p className="mt-6 text-center text-sm text-slate-600">
+                <button
+                  type="button"
+                  onClick={() => switchMode('login')}
+                  className="font-medium text-blue-700 hover:text-blue-800 hover:underline underline-offset-4 cursor-pointer rounded px-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700/30 transition-colors duration-150"
+                >
+                  {t.backToSignIn}
+                </button>
+              </p>
+            </form>
           )}
         </section>
 
