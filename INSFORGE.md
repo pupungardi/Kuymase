@@ -123,3 +123,25 @@ Still to wire if needed:
 1. Upload covers/avatars to the `article-covers` / `avatars` buckets and payment
    proofs to the private `payment-proofs` bucket. The tables already store URLs.
 2. Optional realtime subscriptions for comments and payment verification.
+3. Outbound email. InsForge auth has `requireEmailVerification: true`,
+   `verifyEmailMethod: "code"` and `resetPasswordMethod: "code"`, but
+   `smtpConfig.enabled` is still `false`, so no verification or reset code can be
+   delivered yet. Sign-up therefore cannot be completed end-to-end until SMTP is
+   configured.
+
+## Deferred: Resend / SMTP setup
+
+Resend setup is paused until a sending domain exists. Planned configuration when
+it resumes:
+
+- Sending domain: `mail.kuymase.com` (DNS is on Cloudflare; no DMARC record yet).
+- Sender: `KuyMase <no-reply@mail.kuymase.com>`.
+- Steps: create the domain in Resend, add the returned SPF/DKIM/MX (and DMARC)
+  records to Cloudflare, verify the domain, create a sending API key, then paste
+  the Resend SMTP host/port/username/password into InsForge auth SMTP settings.
+- Nothing is stored in this repo: the API key and SMTP password stay in InsForge
+  and in the CLI session, never in git or chat.
+
+Test mode alternative: `onboarding@resend.dev` can only deliver to the Resend
+account owner's address, so it is fine for a smoke test but not for production
+sign-ups.
