@@ -108,8 +108,10 @@ The React app now talks to InsForge directly:
 
 - `src/lib/insforge.ts` owns the SDK client, row types, mappers and all data/auth
   helpers.
-- Sign-in, sign-up, 6-digit email verification and password reset use InsForge
-  auth. The admin flag comes from `profiles.account_type`, never local state.
+- Sign-in, sign-up and the verification/reset code screens all use InsForge auth.
+  Verification is currently disabled server-side (see below), so sign-up returns a
+  session directly. The admin flag comes from `profiles.account_type`, never local
+  state.
 - Published articles, comments, reactions, bookmarks, follows, drafts, payments
   and admin payment settings sync with Postgres. localStorage is kept only for
   UI preferences (theme, language, reading settings).
@@ -123,16 +125,37 @@ Still to wire if needed:
 1. Upload covers/avatars to the `article-covers` / `avatars` buckets and payment
    proofs to the private `payment-proofs` bucket. The tables already store URLs.
 2. Optional realtime subscriptions for comments and payment verification.
-3. Outbound email. InsForge auth has `requireEmailVerification: true`,
-   `verifyEmailMethod: "code"` and `resetPasswordMethod: "code"`, but
-   `smtpConfig.enabled` is still `false`, so no verification or reset code can be
-   delivered yet. Sign-up therefore cannot be completed end-to-end until SMTP is
-   configured.
+3. Outbound email. InsForge SMTP is still disabled (`smtpConfig.enabled: false`),
+   so password-reset codes cannot be delivered yet.
+
+## Current auth mode: verification disabled (temporary)
+
+`insforge.toml` sets `auth.require_email_verification = false` and it is applied
+to the `kuymase` project. This is a deliberate temporary trade-off while no
+sending domain exists:
+
+- Sign-up now returns a session immediately (`requireEmailVerification: false`),
+  and the profile trigger creates the `public.profiles` row. Verified by creating
+  and then deleting a throwaway account.
+- Codes for email verification are no longer requested, so the broken SMTP path
+  no longer blocks registration.
+- Password reset still needs SMTP and will fail until Resend is configured.
+- To restore verification after the domain is live, set
+  `require_email_verification = true` in `insforge.toml` and run
+  `npx -y @insforge/cli config apply`.
+
+Trade-off to remember: accounts are not email-proven, so abuse protection is
+weaker and users can register with addresses they do not own.
 
 ## Deferred: Resend / SMTP setup
 
-Resend setup is paused until a sending domain exists. Planned configuration when
-it resumes:
+Resend setup is paused until a sending domain exists. Free-subdomain providers
+are not suitable: Open Domains (`open-domains.com`) licenses subdomains for
+non-commercial use only and can revoke them at any time, which rules out KuyMase
+because it sells writer subscriptions. `open-domains.com/guides` is only a DNS
+education index and contains no Resend instructions.
+
+Planned configuration when a purchased domain exists:
 
 - Sending domain: `mail.kuymase.com` (DNS is on Cloudflare; no DMARC record yet).
 - Sender: `KuyMase <no-reply@mail.kuymase.com>`.
