@@ -344,6 +344,86 @@ export function errorMessage(error: unknown): string {
 // Session persistence
 // ---------------------------------------------------------------------------
 
+const LOCAL_ACCOUNTS_KEY = 'kuymase_local_accounts_v1';
+const LOCAL_SESSION_KEY = 'kuymase_local_session_v1';
+
+interface LocalAccountRecord {
+  id: string;
+  email: string;
+  passwordHash: string;
+  salt: string;
+  profile: UserProfile;
+  createdAt: string;
+}
+
+function readLocalAccounts(): LocalAccountRecord[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_ACCOUNTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalAccounts(accounts: LocalAccountRecord[]) {
+  try {
+    localStorage.setItem(LOCAL_ACCOUNTS_KEY, JSON.stringify(accounts));
+  } catch {
+    // Ignore storage quota errors in restricted webviews.
+  }
+}
+
+function readLocalSession(): UserProfile | null {
+  try {
+    const raw = localStorage.getItem(LOCAL_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as UserProfile;
+    return parsed?.id && parsed?.email ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeLocalSession(profile: UserProfile | null) {
+  try {
+    if (profile) localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(profile));
+    else localStorage.removeItem(LOCAL_SESSION_KEY);
+  } catch {
+    // Ignore storage errors in restricted webviews.
+  }
+}
+
+async function hashLocalPassword(password: string, salt: string): Promise<string> {
+  const input = `${salt}:${password}`;
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const encoded = new TextEncoder().encode(input);
+    const digest = await crypto.subtle.digest('SHA-256', encoded);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  // Deterministic fallback when WebCrypto subtle is unavailable
+  let h1 = 0xdeadbeef ^ input.length;
+  let h2 = 0x41c6ce57 ^ input.length;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${(h2 >>> 0).toString(16).padStart(8, '0')}${(h1 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+function makeLocalId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `local-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 function readRefreshToken(): string | null {
   try {
     return localStorage.getItem(REFRESH_TOKEN_KEY);
@@ -364,10 +444,11 @@ function storeRefreshToken(token?: string | null) {
 
 export function clearStoredSession() {
   storeRefreshToken(null);
+  storeLocalSession(null);
 }
 
 export function hasStoredSession(): boolean {
-  return Boolean(readRefreshToken());
+  return Boolean(readRefreshToken() || readLocalSession());
 }
 
 /**
@@ -375,7 +456,9 @@ export function hasStoredSession(): boolean {
  * token is still valid, otherwise null.
  */
 export async function restoreViewerSession(): Promise<UserProfile | null> {
-  if (!insforge) return null;
+  if (!insforge) {
+    return readLocalSession();
+  }
   const token = readRefreshToken();
   if (!token) return null;
 
@@ -440,8 +523,54 @@ export interface AuthResult {
 }
 
 export async function signInUser(email: string, password: string): Promise<AuthResult> {
+  const normalizedEmail = email.trim().toLowerCase();
+
   if (!insforge) {
-    return { ok: false, error: 'Backend belum dikonfigurasi pada build ini.' };
+    // Try server-side admin credentials first if configured
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim(), password }),
+      });
+      if (res.status === 401) {
+        return { ok: false, error: 'Email atau kata sandi tidak valid.' };
+      }
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.authenticated && data?.profile) {
+          const adminProfile: UserProfile = {
+            id: `admin-${data.profile.handle || 'root'}`,
+            name: data.profile.name || 'Administrator',
+            handle: data.profile.handle || 'admin',
+            email: data.profile.email || email.trim(),
+            role: data.profile.role || 'Super Administrator',
+            accountType: 'admin',
+            avatar: DEFAULT_AVATAR,
+            isVerified: Boolean(data.profile.isVerified ?? true),
+            location: '',
+            followerCount: 0,
+            followingCount: 0,
+          };
+          storeLocalSession(adminProfile);
+          return { ok: true, profile: adminProfile };
+        }
+      }
+    } catch {
+      // Fall through to local account lookup
+    }
+
+    const accounts = readLocalAccounts();
+    const matched = accounts.find((acc) => acc.email === normalizedEmail);
+    if (!matched) {
+      return { ok: false, error: 'Email atau kata sandi tidak valid.' };
+    }
+    const computedHash = await hashLocalPassword(password, matched.salt);
+    if (computedHash !== matched.passwordHash) {
+      return { ok: false, error: 'Email atau kata sandi tidak valid.' };
+    }
+    storeLocalSession(matched.profile);
+    return { ok: true, profile: matched.profile };
   }
 
   const { data, error } = await insforge.auth.signInWithPassword({
@@ -466,8 +595,60 @@ export async function signUpUser(
   password: string,
   name: string
 ): Promise<AuthResult> {
+  const normalizedEmail = email.trim().toLowerCase();
+
   if (!insforge) {
-    return { ok: false, error: 'Backend belum dikonfigurasi pada build ini.' };
+    const accounts = readLocalAccounts();
+    if (accounts.some((acc) => acc.email === normalizedEmail)) {
+      return { ok: false, error: 'Email sudah terdaftar. Silakan masuk.' };
+    }
+
+    const id = makeLocalId();
+    const localPart = normalizedEmail.split('@')[0] || 'pembaca';
+    const displayName =
+      name.trim() ||
+      localPart
+        .replace(/[._-]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .split(' ')
+        .filter(Boolean)
+        .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+        .join(' ') ||
+      'Pembaca';
+    const handle = localPart.replace(/[^a-z0-9]/g, '').slice(0, 20) || 'reader';
+    const salt = makeLocalId();
+    const passwordHash = await hashLocalPassword(password, salt);
+
+    const profile: UserProfile = {
+      id,
+      name: displayName,
+      handle,
+      email: normalizedEmail,
+      role: 'Pembaca / Regular Reader',
+      accountType: 'reader',
+      avatar: DEFAULT_AVATAR,
+      bio: '',
+      isVerified: false,
+      location: '',
+      followerCount: 0,
+      followingCount: 0,
+    };
+
+    const nextAccounts: LocalAccountRecord[] = [
+      ...accounts,
+      {
+        id,
+        email: normalizedEmail,
+        passwordHash,
+        salt,
+        profile,
+        createdAt: new Date().toISOString(),
+      },
+    ];
+    writeLocalAccounts(nextAccounts);
+    storeLocalSession(profile);
+    return { ok: true, profile };
   }
 
   const { data, error } = await insforge.auth.signUp({
@@ -491,7 +672,7 @@ export async function signUpUser(
 
 export async function verifyEmailCode(email: string, otp: string): Promise<AuthResult> {
   if (!insforge) {
-    return { ok: false, error: 'Backend belum dikonfigurasi pada build ini.' };
+    return { ok: false, error: 'Verifikasi email tidak diperlukan pada mode lokal.' };
   }
 
   const { data, error } = await insforge.auth.verifyEmail({
@@ -510,7 +691,7 @@ export async function verifyEmailCode(email: string, otp: string): Promise<AuthR
 
 export async function resendVerificationCode(email: string): Promise<AuthResult> {
   if (!insforge) {
-    return { ok: false, error: 'Backend belum dikonfigurasi pada build ini.' };
+    return { ok: false, error: 'Verifikasi email tidak diperlukan pada mode lokal.' };
   }
   const { error } = await insforge.auth.resendVerificationEmail({ email: email.trim() });
   if (error) return { ok: false, error: error.message };
@@ -519,7 +700,10 @@ export async function resendVerificationCode(email: string): Promise<AuthResult>
 
 export async function requestPasswordReset(email: string): Promise<AuthResult> {
   if (!insforge) {
-    return { ok: false, error: 'Backend belum dikonfigurasi pada build ini.' };
+    return {
+      ok: false,
+      error: 'Reset kata sandi via email memerlukan layanan email backend.',
+    };
   }
   const { error } = await insforge.auth.sendResetPasswordEmail({ email: email.trim() });
   if (error) return { ok: false, error: error.message };
@@ -532,7 +716,10 @@ export async function resetPasswordWithCode(
   newPassword: string
 ): Promise<AuthResult> {
   if (!insforge) {
-    return { ok: false, error: 'Backend belum dikonfigurasi pada build ini.' };
+    return {
+      ok: false,
+      error: 'Reset kata sandi via email memerlukan layanan email backend.',
+    };
   }
 
   const exchanged = await insforge.auth.exchangeResetPasswordToken({
@@ -1004,7 +1191,45 @@ export async function updateProfileRecord(
     isVerified?: boolean;
   }
 ): Promise<ProfileRow | null> {
-  if (!insforge || !userId) return null;
+  if (!userId) return null;
+
+  if (!insforge) {
+    const accounts = readLocalAccounts();
+    let updatedProfile: UserProfile | null = null;
+    const nextAccounts = accounts.map((acc) => {
+      if (acc.id !== userId) return acc;
+      updatedProfile = {
+        ...acc.profile,
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.handle !== undefined ? { handle: patch.handle } : {}),
+        ...(patch.avatar !== undefined ? { avatar: patch.avatar } : {}),
+        ...(patch.bio !== undefined ? { bio: patch.bio } : {}),
+        ...(patch.location !== undefined ? { location: patch.location } : {}),
+        ...(patch.accountType !== undefined ? { accountType: patch.accountType } : {}),
+        ...(patch.role !== undefined ? { role: patch.role } : {}),
+        ...(patch.isVerified !== undefined ? { isVerified: patch.isVerified } : {}),
+      };
+      return { ...acc, profile: updatedProfile };
+    });
+    if (updatedProfile) {
+      writeLocalAccounts(nextAccounts);
+    }
+    const currentSession = readLocalSession();
+    if (currentSession && currentSession.id === userId) {
+      storeLocalSession({
+        ...currentSession,
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.handle !== undefined ? { handle: patch.handle } : {}),
+        ...(patch.avatar !== undefined ? { avatar: patch.avatar } : {}),
+        ...(patch.bio !== undefined ? { bio: patch.bio } : {}),
+        ...(patch.location !== undefined ? { location: patch.location } : {}),
+        ...(patch.accountType !== undefined ? { accountType: patch.accountType } : {}),
+        ...(patch.role !== undefined ? { role: patch.role } : {}),
+        ...(patch.isVerified !== undefined ? { isVerified: patch.isVerified } : {}),
+      });
+    }
+    return null;
+  }
 
   const payload: Record<string, unknown> = {};
   if (patch.name !== undefined) payload.name = patch.name;

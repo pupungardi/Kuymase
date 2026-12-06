@@ -514,7 +514,7 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     setUserProfile(updated);
 
-    if (INSFORGE_ENABLED && isUserSignedIn(userProfile)) {
+    if (isUserSignedIn(userProfile)) {
       void updateProfileRecord(userProfile.id!, {
         accountType,
         role: roleTitle,
@@ -932,14 +932,38 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const isUserSignedIn = (profile: UserProfile | null | undefined): profile is UserProfile =>
     Boolean(
-      INSFORGE_ENABLED &&
-        profile?.id &&
+      profile?.id &&
         profile.id !== DEFAULT_USER_PROFILE.id &&
         profile.email
     );
 
+  const loadLocalViewerData = useCallback((userId: string) => {
+    if (INSFORGE_ENABLED || !userId) return;
+    try {
+      const readJson = <T,>(key: string, fallback: T): T => {
+        const raw = localStorage.getItem(key);
+        return raw ? (JSON.parse(raw) as T) : fallback;
+      };
+      setBookmarks(readJson<string[]>(`${STORAGE_KEYS.BOOKMARKS}_${userId}`, []));
+      setLikedArticles(readJson<string[]>(`${STORAGE_KEYS.LIKED_ARTICLES}_${userId}`, []));
+      setReadingHistory(
+        readJson<{ articleId: string; readAt: string }[]>(`${STORAGE_KEYS.HISTORY}_${userId}`, [])
+      );
+      setFollowedAuthors(readJson<string[]>(`${STORAGE_KEYS.FOLLOWED_AUTHORS}_${userId}`, []));
+      setDrafts(readJson<Partial<Article>[]>(`${STORAGE_KEYS.DRAFTS}_${userId}`, []));
+      const savedTx = readJson<PaymentTransaction[]>(`${STORAGE_KEYS.TRANSACTIONS}_${userId}`, []);
+      setTransactions(savedTx);
+    } catch {
+      // Ignore storage read errors
+    }
+  }, []);
+
   const loadViewerData = useCallback(async (profile: UserProfile) => {
-    if (!INSFORGE_ENABLED || !profile.id) return;
+    if (!profile.id) return;
+    if (!INSFORGE_ENABLED) {
+      loadLocalViewerData(profile.id);
+      return;
+    }
     const snapshot = await fetchViewerSnapshot(profile);
     if (snapshot.bookmarks) setBookmarks(snapshot.bookmarks);
     if (snapshot.likedArticleIds) {
@@ -973,7 +997,7 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setAdminPaymentConfig({ ...DEFAULT_ADMIN_PAYMENT_CONFIG, ...publicConfig });
       }
     }
-  }, []);
+  }, [loadLocalViewerData]);
 
   const refreshContent = useCallback(async () => {
     if (!INSFORGE_ENABLED) return;
@@ -1001,32 +1025,49 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setPinnedArticles([]);
     setTransactions([]);
     setAdminPaymentConfig(DEFAULT_ADMIN_PAYMENT_CONFIG);
-    setActiveView('feed');
+    setActiveView('login');
     setCurrentArticle(null);
     setNotFoundArticleId(null);
     showToast(currentLang === 'id' ? 'Anda telah keluar dari akun' : 'Signed out', 'info');
   }, [currentLang]);
 
-  // Load published content and rehydrate the saved InsForge session once.
+  // Load published content and rehydrate the saved session once.
   useEffect(() => {
     let cancelled = false;
 
     const boot = async () => {
-      if (!INSFORGE_ENABLED) {
-        setAuthReady(true);
-        return;
-      }
-
-      try {
-        const loaded = await fetchPublishedArticles();
-        if (!cancelled) {
-          setArticles(loaded);
-          setPinnedArticles(
-            loaded.filter((article) => article.isPinned).map((article) => article.id)
-          );
+      if (INSFORGE_ENABLED) {
+        try {
+          const loaded = await fetchPublishedArticles();
+          if (!cancelled) {
+            setArticles(loaded);
+            setPinnedArticles(
+              loaded.filter((article) => article.isPinned).map((article) => article.id)
+            );
+          }
+        } catch (error) {
+          console.warn('Could not load published content', error);
         }
-      } catch (error) {
-        console.warn('Could not load published content', error);
+      } else {
+        try {
+          const savedArticlesRaw = localStorage.getItem(STORAGE_KEYS.ARTICLES);
+          if (savedArticlesRaw && !cancelled) {
+            const parsed = JSON.parse(savedArticlesRaw) as Article[];
+            if (Array.isArray(parsed)) {
+              setArticles(parsed);
+              setPinnedArticles(parsed.filter((a) => a.isPinned).map((a) => a.id));
+            }
+          }
+          const savedPaymentRaw = localStorage.getItem(STORAGE_KEYS.ADMIN_PAYMENT_CONFIG);
+          if (savedPaymentRaw && !cancelled) {
+            setAdminPaymentConfig({
+              ...DEFAULT_ADMIN_PAYMENT_CONFIG,
+              ...JSON.parse(savedPaymentRaw),
+            });
+          }
+        } catch {
+          // Ignore malformed local storage
+        }
       }
 
       try {
@@ -1052,7 +1093,7 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     // Access tokens are short lived; refresh them while the app stays open.
     const refreshTimer = window.setInterval(() => {
-      if (hasStoredSession()) void refreshViewerSession();
+      if (INSFORGE_ENABLED && hasStoredSession()) void refreshViewerSession();
     }, 30 * 60 * 1000);
 
     return () => {
@@ -1060,6 +1101,39 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
       window.clearInterval(refreshTimer);
     };
   }, [loadViewerData]);
+
+  // Persist local mode state when InsForge is not configured
+  useEffect(() => {
+    if (INSFORGE_ENABLED || !authReady) return;
+    try {
+      localStorage.setItem(STORAGE_KEYS.ARTICLES, JSON.stringify(articles));
+      localStorage.setItem(STORAGE_KEYS.PINNED_ARTICLES, JSON.stringify(pinnedArticles));
+      localStorage.setItem(STORAGE_KEYS.ADMIN_PAYMENT_CONFIG, JSON.stringify(adminPaymentConfig));
+      if (isUserSignedIn(userProfile)) {
+        const uid = userProfile.id;
+        localStorage.setItem(`${STORAGE_KEYS.BOOKMARKS}_${uid}`, JSON.stringify(bookmarks));
+        localStorage.setItem(`${STORAGE_KEYS.LIKED_ARTICLES}_${uid}`, JSON.stringify(likedArticles));
+        localStorage.setItem(`${STORAGE_KEYS.HISTORY}_${uid}`, JSON.stringify(readingHistory));
+        localStorage.setItem(`${STORAGE_KEYS.FOLLOWED_AUTHORS}_${uid}`, JSON.stringify(followedAuthors));
+        localStorage.setItem(`${STORAGE_KEYS.DRAFTS}_${uid}`, JSON.stringify(drafts));
+        localStorage.setItem(`${STORAGE_KEYS.TRANSACTIONS}_${uid}`, JSON.stringify(transactions));
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [
+    authReady,
+    articles,
+    pinnedArticles,
+    adminPaymentConfig,
+    bookmarks,
+    likedArticles,
+    readingHistory,
+    followedAuthors,
+    drafts,
+    transactions,
+    userProfile,
+  ]);
 
   // Synchronize route state when browser Back / Forward is clicked
   useEffect(() => {
@@ -1935,7 +2009,7 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
       location: profileData.location ? sanitizePlainText(profileData.location, 50) : prev.location,
     }));
 
-    if (INSFORGE_ENABLED && isUserSignedIn(userProfile)) {
+    if (isUserSignedIn(userProfile)) {
       void updateProfileRecord(userProfile.id!, {
         name: profileData.name,
         handle: profileData.handle,

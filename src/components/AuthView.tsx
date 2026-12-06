@@ -96,7 +96,6 @@ const AUTH_COPY = {
     errorOtpRequired: 'Masukkan kode verifikasi.',
     errorOtpLength: 'Kode verifikasi terdiri dari 6 digit.',
     errorGeneric: 'Terjadi kesalahan. Silakan coba lagi.',
-    continueGuest: 'Lanjutkan sebagai tamu',
     termsTitle: 'Syarat dan Ketentuan',
     termsParagraphOne:
       'Dengan membuat akun atau meminta reset kata sandi, Anda setuju untuk menjaga kerahasiaan kredensial dan tautan pemulihan Anda.',
@@ -178,7 +177,6 @@ const AUTH_COPY = {
     errorOtpRequired: 'Please enter the verification code.',
     errorOtpLength: 'The verification code is 6 digits.',
     errorGeneric: 'Something went wrong. Please try again.',
-    continueGuest: 'Continue as guest',
     termsTitle: 'Terms and Conditions',
     termsParagraphOne:
       'By creating an account or requesting a password reset, you agree to keep your credentials and recovery links confidential.',
@@ -221,6 +219,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login' }) => 
     currentLang,
     openProfile,
     navigateToFeed,
+    isAuthenticated,
     applySessionProfile,
     showToast,
   } = useBlog();
@@ -259,16 +258,13 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login' }) => 
   };
 
   const handleBack = () => {
-    const historyState =
-      typeof window !== 'undefined' ? window.history.state : null;
-    if (
-      historyState &&
-      (historyState.view === 'login' || historyState.view === 'register')
-    ) {
-      window.history.back();
+    if (mode !== 'login') {
+      switchMode('login');
       return;
     }
-    openProfile();
+    if (isAuthenticated) {
+      openProfile();
+    }
   };
 
   const validateEmail = (value: string) => {
@@ -536,14 +532,18 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login' }) => 
       <div className="relative z-10 w-full max-w-[448px] flex flex-col items-center">
         {/* Back + brand */}
         <div className="w-full flex items-center justify-between mb-5">
-          <button
-            type="button"
-            onClick={handleBack}
-            className="inline-flex items-center gap-1.5 min-h-[36px] px-1 text-sm font-medium text-slate-600 hover:text-slate-900 transition-colors cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700/30"
-          >
-            <ArrowLeft aria-hidden="true" className="w-4 h-4" />
-            <span>{t.back}</span>
-          </button>
+          {mode !== 'login' || isAuthenticated ? (
+            <button
+              type="button"
+              onClick={handleBack}
+              className="inline-flex items-center gap-1.5 min-h-[36px] px-1 text-sm font-medium text-slate-600 hover:text-slate-900 transition-colors cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700/30"
+            >
+              <ArrowLeft aria-hidden="true" className="w-4 h-4" />
+              <span>{t.back}</span>
+            </button>
+          ) : (
+            <div aria-hidden="true" />
+          )}
 
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-lg bg-blue-700 text-white flex items-center justify-center shadow-sm shadow-blue-700/20">
@@ -572,6 +572,33 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login' }) => 
           }
           className="w-full bg-white rounded-2xl shadow-[0_12px_32px_-8px_rgba(15,23,42,0.09)] p-6 sm:p-8"
         >
+          {(mode === 'login' || mode === 'register') && (
+            <div className="grid grid-cols-2 gap-1 p-1 mb-6 rounded-xl bg-slate-100">
+              <button
+                type="button"
+                onClick={() => switchMode('login')}
+                className={`h-9 rounded-lg text-sm font-semibold transition-all cursor-pointer ${
+                  mode === 'login'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t.signIn}
+              </button>
+              <button
+                type="button"
+                onClick={() => switchMode('register')}
+                className={`h-9 rounded-lg text-sm font-semibold transition-all cursor-pointer ${
+                  mode === 'register'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t.createAccount}
+              </button>
+            </div>
+          )}
+
           {/* SIGN IN */}
           {mode === 'login' && (
             <form onSubmit={handleLoginSubmit} noValidate className="flex flex-col">
@@ -1413,14 +1440,6 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login' }) => 
         <p className="mt-5 max-w-[36ch] text-center text-[11px] leading-relaxed text-slate-500">
           {t.localAccountNote}
         </p>
-
-        <button
-          type="button"
-          onClick={() => navigateToFeed()}
-          className="mt-3 text-xs font-medium text-slate-500 hover:text-slate-800 underline-offset-4 hover:underline transition-colors cursor-pointer"
-        >
-          {t.continueGuest}
-        </button>
       </div>
 
       {/* Terms and Conditions Dialog */}

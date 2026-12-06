@@ -34,13 +34,12 @@ const MainContent: React.FC = () => {
     isAdminPaymentModalOpen,
     closeAdminPaymentModal,
     authReady,
-    userProfile
+    isAuthenticated
   } = useBlog();
 
   const isDarkMode = readingSettings.theme === 'dark';
-  const isAuthenticated = Boolean(userProfile.id);
 
-  // Wait for the stored InsForge session to rehydrate before deciding which
+  // Wait for the stored session to rehydrate before deciding which
   // screen to show, so signed-in readers never see a login flash on reload.
   if (!authReady) {
     return (
@@ -55,7 +54,7 @@ const MainContent: React.FC = () => {
     );
   }
 
-  // The app is login-gated: without an InsForge session only the auth screens
+  // The app is login-gated: without an active session only the auth screens
   // are reachable. Registration opens on /register, everything else on login.
   if (!isAuthenticated) {
     return (
