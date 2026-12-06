@@ -149,32 +149,23 @@ project (`reset_password_method = "code"` as well).
 Trade-off to remember: once a custom sender is verified, codes come from
 `no-reply@kuymase.com` and are far more likely to reach the inbox than spam.
 
-## Optional upgrade: Sumopod SMTP as custom sender
+## Optional upgrade: custom SMTP sender
 
-Sumopod SMTP was purchased and configured once
-(`smtp.sumopod.com:465`, sender `KuyMase <no-reply@kuymase.com>`), but sending
-fails until `kuymase.com` is verified as a Sumopod custom domain:
+No SMTP credentials are stored in InsForge. `auth.smtp` in `insforge.toml` is
+disabled with empty host, username and sender fields, so all auth email goes out
+through the managed InsForge sender.
 
-```
-450 Relay failed: Custom sender domain ownership not verified
-```
+A custom sender can be added later without code changes:
 
-To finish it later:
+1. Verify a sending domain with the provider (SPF/DKIM TXT records in Cloudflare;
+   TXT records are DNS-only, never proxied, and the root MX must stay untouched).
+2. Enable SMTP with the admin key:
+   `PUT /api/auth/smtp-config` with `enabled: true`, `host`, `port`, `username`,
+   `password`, `senderEmail`, `senderName`.
+3. Send a password-reset code and confirm delivery.
 
-1. Add the three TXT records Sumopod shows under **Custom Domain** to Cloudflare
-   (TXT records are DNS-only, never proxied; leave the root MX alone):
-   - `trx_ke._domainkey` → `v=DKIM1; k=rsa; p=...`
-   - `@` → `v=spf1 mx include:spf.kirim.email ~all`
-   - `@` → `sumo-verification=<token>`
-2. Click **Verify DNS settings** in Sumopod until the domain is **Verified**.
-3. Enable SMTP in InsForge:
-   `PUT /api/auth/smtp-config` with the admin key and
-   `enabled: true`, `host`, `port`, `username`, `password`, `senderEmail`,
-   `senderName`.
-4. Send a password-reset code to `pupungardi@kuymase.com` and confirm delivery.
-
-Sumopod credentials must never be committed: they belong in `.env.local` or in the
-InsForge SMTP settings, which stores the password write-only.
+Credentials belong in `.env.local` or in the InsForge SMTP settings, which stores
+the password write-only. They must never be committed.
 
 ## Abandoned: Resend
 
