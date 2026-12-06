@@ -54,17 +54,6 @@ Helper RPCs:
 - `increment_article_view(article_id)` increments a published article's view count.
 - `get_public_payment_config()` returns the checkout-safe payment configuration.
 
-## Admin account
-
-The admin identity is an InsForge auth user:
-
-- Email: `pupungardi@kuymase.com`
-- Profile: `account_type = 'admin'`, role `Super Administrator`, verified.
-
-The password is stored only as an InsForge auth hash. It is not in this repository
-or in any migration. Admin access is granted by the `profiles.account_type` value,
-not by the email address in client code.
-
 ## Storage
 
 Buckets created for the app:

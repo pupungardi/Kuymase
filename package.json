@@ -23,8 +23,7 @@
     "ios:open": "cap open ios",
     "desktop": "tauri dev",
     "desktop:build": "tauri build",
-    "tauri:icon": "tauri icon assets/icon-only.png",
-    "hash-admin-password": "node scripts/hash-admin-password.mjs"
+    "tauri:icon": "tauri icon assets/icon-only.png"
   },
   "dependencies": {
     "@capacitor/android": "^9.1.0",

@@ -12,24 +12,6 @@ npm run dev
 
 The app runs at `http://localhost:3000`.
 
-### Admin sign-in
-
-Admin credentials are verified by the Express server and never shipped to the
-client. Create a `.env` file (already git-ignored):
-
-```bash
-ADMIN_EMAIL="you@example.com"
-ADMIN_PASSWORD_HASH="scrypt:<salt>:<hash>"
-```
-
-Generate the hash with:
-
-```bash
-npm run hash-admin-password -- "your-password"
-```
-
-Non-admin emails keep using the device-local reader session.
-
 ## Scripts
 
 | Script | Description |
@@ -109,11 +91,7 @@ Optional repository **variables**:
 
 | Variable | Purpose |
 | --- | --- |
-| `VITE_API_BASE_URL` | Public URL of the deployed server, e.g. `https://kuymase.example.com`. Enables server-verified admin sign-in inside the Android/iOS/desktop builds. |
 | `IOS_EXPORT_METHOD` | `ad-hoc` (default), `app-store-connect`, `development` or `enterprise` |
-
-Without `VITE_API_BASE_URL` the native/desktop apps fall back to the local
-reader session; admin sign-in requires the API.
 
 ### Building the desktop app locally
 

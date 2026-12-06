@@ -526,40 +526,6 @@ export async function signInUser(email: string, password: string): Promise<AuthR
   const normalizedEmail = email.trim().toLowerCase();
 
   if (!insforge) {
-    // Try server-side admin credentials first if configured
-    try {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim(), password }),
-      });
-      if (res.status === 401) {
-        return { ok: false, error: 'Email atau kata sandi tidak valid.' };
-      }
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.authenticated && data?.profile) {
-          const adminProfile: UserProfile = {
-            id: `admin-${data.profile.handle || 'root'}`,
-            name: data.profile.name || 'Administrator',
-            handle: data.profile.handle || 'admin',
-            email: data.profile.email || email.trim(),
-            role: data.profile.role || 'Super Administrator',
-            accountType: 'admin',
-            avatar: DEFAULT_AVATAR,
-            isVerified: Boolean(data.profile.isVerified ?? true),
-            location: '',
-            followerCount: 0,
-            followingCount: 0,
-          };
-          storeLocalSession(adminProfile);
-          return { ok: true, profile: adminProfile };
-        }
-      }
-    } catch {
-      // Fall through to local account lookup
-    }
-
     const accounts = readLocalAccounts();
     const matched = accounts.find((acc) => acc.email === normalizedEmail);
     if (!matched) {
