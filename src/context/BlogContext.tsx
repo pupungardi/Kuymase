@@ -1035,6 +1035,10 @@ export const BlogProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (!cancelled && profile) {
             setUserProfile(profile);
             await loadViewerData(profile);
+            // A restored session must never land on the auth screens.
+            if (initialRouteResult.view === 'login' || initialRouteResult.view === 'register') {
+              setActiveView('feed');
+            }
           }
         }
       } catch (error) {

@@ -109,9 +109,12 @@ The React app now talks to InsForge directly:
 - `src/lib/insforge.ts` owns the SDK client, row types, mappers and all data/auth
   helpers.
 - Sign-in, sign-up and the verification/reset code screens all use InsForge auth.
-  Verification is currently disabled server-side (see below), so sign-up returns a
-  session directly. The admin flag comes from `profiles.account_type`, never local
-  state.
+  Email verification is enabled with the `code` method, so sign-up returns
+  `requireEmailVerification: true` and no session until the 6-digit code is
+  confirmed. The admin flag comes from `profiles.account_type`, never local state.
+- The whole app is login-gated in `src/App.tsx`: until a session is restored the
+  visitor sees a loading screen, then only the login or register screen. `/admin`
+  and every other view require a session.
 - Published articles, comments, reactions, bookmarks, follows, drafts, payments
   and admin payment settings sync with Postgres. localStorage is kept only for
   UI preferences (theme, language, reading settings).
@@ -125,46 +128,58 @@ Still to wire if needed:
 1. Upload covers/avatars to the `article-covers` / `avatars` buckets and payment
    proofs to the private `payment-proofs` bucket. The tables already store URLs.
 2. Optional realtime subscriptions for comments and payment verification.
-3. Outbound email. InsForge SMTP is still disabled (`smtpConfig.enabled: false`),
-   so password-reset codes cannot be delivered yet.
+3. Outbound email uses InsForge's built-in relay (`smtpConfig.enabled: false`).
+   No SMTP provider is required for verification or password-reset codes.
 
-## Current auth mode: verification disabled (temporary)
+## Current auth mode: email verification with codes
 
-`insforge.toml` sets `auth.require_email_verification = false` and it is applied
-to the `kuymase` project. This is a deliberate temporary trade-off while no
-sending domain exists:
+`insforge.toml` sets `auth.require_email_verification = true` and
+`auth.verify_email_method = "code"`, and both are applied to the `kuymase`
+project (`reset_password_method = "code"` as well).
 
-- Sign-up now returns a session immediately (`requireEmailVerification: false`),
-  and the profile trigger creates the `public.profiles` row. Verified by creating
-  and then deleting a throwaway account.
-- Codes for email verification are no longer requested, so the broken SMTP path
-  no longer blocks registration.
-- Password reset still needs SMTP and will fail until Resend is configured.
-- To restore verification after the domain is live, set
-  `require_email_verification = true` in `insforge.toml` and run
-  `npx -y @insforge/cli config apply`.
+- Sign-up returns `requireEmailVerification: true` and no session. The client
+  shows the 6-digit code screen, and `verifyEmailCode` exchanges a valid code for
+  a session.
+- Password reset requests a code and confirms it with `resetPasswordWithCode`.
+- No SMTP provider is configured; InsForge delivers through its own relay. Smoke
+  tests returned `202` and the backend logged `Email sent successfully`.
+- Deliverability lives on the InsForge relay sender domain for now. Configuring a
+  custom sender is an optional upgrade (below).
 
-Trade-off to remember: accounts are not email-proven, so abuse protection is
-weaker and users can register with addresses they do not own.
+Trade-off to remember: once a custom sender is verified, codes come from
+`no-reply@kuymase.com` and are far more likely to reach the inbox than spam.
 
-## Deferred: Resend / SMTP setup
+## Optional upgrade: Sumopod SMTP as custom sender
 
-Resend setup is paused until a sending domain exists. Free-subdomain providers
-are not suitable: Open Domains (`open-domains.com`) licenses subdomains for
-non-commercial use only and can revoke them at any time, which rules out KuyMase
-because it sells writer subscriptions. `open-domains.com/guides` is only a DNS
-education index and contains no Resend instructions.
+Sumopod SMTP was purchased and configured once
+(`smtp.sumopod.com:465`, sender `KuyMase <no-reply@kuymase.com>`), but sending
+fails until `kuymase.com` is verified as a Sumopod custom domain:
 
-Planned configuration when a purchased domain exists:
+```
+450 Relay failed: Custom sender domain ownership not verified
+```
 
-- Sending domain: `mail.kuymase.com` (DNS is on Cloudflare; no DMARC record yet).
-- Sender: `KuyMase <no-reply@mail.kuymase.com>`.
-- Steps: create the domain in Resend, add the returned SPF/DKIM/MX (and DMARC)
-  records to Cloudflare, verify the domain, create a sending API key, then paste
-  the Resend SMTP host/port/username/password into InsForge auth SMTP settings.
-- Nothing is stored in this repo: the API key and SMTP password stay in InsForge
-  and in the CLI session, never in git or chat.
+To finish it later:
 
-Test mode alternative: `onboarding@resend.dev` can only deliver to the Resend
-account owner's address, so it is fine for a smoke test but not for production
-sign-ups.
+1. Add the three TXT records Sumopod shows under **Custom Domain** to Cloudflare
+   (TXT records are DNS-only, never proxied; leave the root MX alone):
+   - `trx_ke._domainkey` → `v=DKIM1; k=rsa; p=...`
+   - `@` → `v=spf1 mx include:spf.kirim.email ~all`
+   - `@` → `sumo-verification=<token>`
+2. Click **Verify DNS settings** in Sumopod until the domain is **Verified**.
+3. Enable SMTP in InsForge:
+   `PUT /api/auth/smtp-config` with the admin key and
+   `enabled: true`, `host`, `port`, `username`, `password`, `senderEmail`,
+   `senderName`.
+4. Send a password-reset code to `pupungardi@kuymase.com` and confirm delivery.
+
+Sumopod credentials must never be committed: they belong in `.env.local` or in the
+InsForge SMTP settings, which stores the password write-only.
+
+## Abandoned: Resend
+
+Resend was evaluated and dropped. Open Domains (`open-domains.com`) licenses
+subdomains for non-commercial use only and can revoke them, which rules out
+KuyMase because it sells writer subscriptions. There was also no purchased domain
+at that time. `kuymase.com` now exists, so Resend remains a viable fallback with
+SPF/DKIM records in Cloudflare.

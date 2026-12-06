@@ -32,10 +32,41 @@ const MainContent: React.FC = () => {
     writerModalReason,
     closeWriterSubscription,
     isAdminPaymentModalOpen,
-    closeAdminPaymentModal
+    closeAdminPaymentModal,
+    authReady,
+    userProfile
   } = useBlog();
 
   const isDarkMode = readingSettings.theme === 'dark';
+  const isAuthenticated = Boolean(userProfile.id);
+
+  // Wait for the stored InsForge session to rehydrate before deciding which
+  // screen to show, so signed-in readers never see a login flash on reload.
+  if (!authReady) {
+    return (
+      <div className={`min-h-screen flex items-center justify-center font-sans ${
+        isDarkMode ? 'bg-[#121214] text-[#F4F4F6]' : 'bg-[#F8F9FA] text-stone-900'
+      }`}>
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-stone-300 border-t-[#FF7A00]" />
+          <p className="text-sm opacity-70">Memuat…</p>
+        </div>
+      </div>
+    );
+  }
+
+  // The app is login-gated: without an InsForge session only the auth screens
+  // are reachable. Registration opens on /register, everything else on login.
+  if (!isAuthenticated) {
+    return (
+      <div className={`min-h-screen flex flex-col font-sans transition-colors duration-200 ${
+        isDarkMode ? 'bg-[#121214] text-[#F4F4F6]' : 'bg-[#F8F9FA] text-stone-900'
+      }`}>
+        {activeView === 'register' ? <RegisterView /> : <LoginView />}
+        <ToastContainer />
+      </div>
+    );
+  }
 
   const isCleanCategoryStyle = 
     activeView === 'read' || 
